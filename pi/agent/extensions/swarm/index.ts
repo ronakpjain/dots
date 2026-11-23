@@ -18,13 +18,24 @@ import {
 	getMarkdownTheme,
 	type ExtensionAPI,
 	type ExtensionCommandContext,
+	type ExtensionContext,
 	type ExtensionToolContext,
+	type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { buildBriefingHeader, buildTaskPrompt, FIXER_SUFFIX, WORKER_SYSTEM_PROMPT } from "./briefing.ts";
+import { buildBriefingHeader, buildTaskPrompt, FIXER_SUFFIX, workerSystemPrompt } from "./briefing.ts";
 import { decomposeGoal, remapDependencies, resolveModel, type DecomposeCtx } from "./decompose.ts";
-import { createWorktrees, detectGit, readConventions, removeWorktree, repoMap, taskLogPath, worktreeDiff } from "./git.ts";
+import {
+	applyDependencyBaseline,
+	createWorktrees,
+	detectGit,
+	readConventions,
+	removeWorktree,
+	repoMap,
+	taskLogPath,
+	worktreeDiff,
+} from "./git.ts";
 import { mergeTasks, verifyWorktree } from "./merge.ts";
 import { initRunDir, listRuns, loadState, runDir, saveState } from "./state.ts";
 import {
@@ -32,6 +43,7 @@ import {
 	DEFAULT_TIMEOUT_MINUTES,
 	DEFAULT_WORKERS,
 	findOwnershipConflicts,
+	MAX_TASKS,
 	MAX_TIMEOUT_MINUTES,
 	MAX_WORKERS,
 	normalizeTasks,
@@ -39,9 +51,12 @@ import {
 	groupWaves,
 	computeWaves,
 	type SwarmDetails,
+	type SwarmRole,
 	type SwarmRunState,
 	type SwarmTask,
 	type SwarmTaskInput,
+	type SwarmTaskStatus,
+	type SwarmUsage,
 } from "./types.ts";
 import { digestOutput, mapWithConcurrencyLimit, runWorker } from "./worker.ts";
 
@@ -55,6 +70,7 @@ interface SwarmRequest {
 	workerModel?: string;
 	plannerModel?: string;
 	maxWorkers: number;
+	maxTasks: number;
 	sequential: boolean;
 	useWorktrees: boolean;
 	verify?: string;
@@ -83,19 +99,141 @@ type ProgressFn = (partial: { content: Array<{ type: "text"; text: string }>; de
 function toDetails(state: SwarmRunState): SwarmDetails {
 	return {
 		runId: state.runId,
+		goal: state.goal,
 		status: state.status,
 		tasks: state.tasks.map((t) => ({
 			id: t.id,
+			role: t.role,
 			title: t.title,
 			status: t.status,
 			wave: t.wave,
 			summary: t.summary,
+			report: t.report,
 			filesChanged: t.filesChanged,
 			error: t.error,
+			usage: t.usage,
 		})),
 		mergeReport: state.mergeReport,
 		runDir: runDir(state.cwd, state.runId),
+		durationMs:
+			state.finishedAt
+				? state.finishedAt - state.createdAt
+				: state.status === "done" || state.status === "failed" || state.status === "partial"
+					? undefined
+					: Date.now() - state.createdAt,
+		usage: state.usage,
+		verify: state.verify,
+		workerModel: state.workerModel,
+		plannerModel: state.plannerModel,
+		maxWorkers: state.maxWorkers,
+		review: state.review,
 	};
+}
+
+const DONE_STATUSES = new Set<SwarmTaskStatus>(["completed", "merged", "reviewed"]);
+const FAILED_STATUSES = new Set<SwarmTaskStatus>(["failed", "merge-conflict"]);
+
+function isDoneStatus(status: SwarmTaskStatus): boolean {
+	return DONE_STATUSES.has(status);
+}
+
+function addUsage(total: SwarmUsage, usage: SwarmUsage | undefined): void {
+	if (!usage) return;
+	total.input += usage.input;
+	total.output += usage.output;
+	total.cost += usage.cost;
+	total.turns += usage.turns;
+}
+
+function aggregateUsage(tasks: SwarmTask[], extra?: SwarmUsage): SwarmUsage {
+	const total: SwarmUsage = { input: 0, output: 0, cost: 0, turns: 0 };
+	for (const t of tasks) addUsage(total, t.usage);
+	addUsage(total, extra);
+	return total;
+}
+
+function formatTokens(n: number): string {
+	if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+	if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}k`;
+	return String(n);
+}
+
+function formatCost(cost: number): string {
+	if (!Number.isFinite(cost) || cost <= 0) return "$0";
+	if (cost < 0.01) return `$${cost.toFixed(4)}`;
+	return `$${cost.toFixed(2)}`;
+}
+
+function formatUsage(usage: SwarmUsage | undefined): string {
+	if (!usage) return "";
+	const tokens = usage.input + usage.output;
+	return `${formatTokens(tokens)} tok · ${formatCost(usage.cost)}`;
+}
+
+function roleTag(role: SwarmRole): string {
+	return role === "review" ? "rev" : role === "test" ? "test" : "impl";
+}
+
+function roleLabel(role: SwarmRole): string {
+	return role === "review" ? "review" : role === "test" ? "test" : "implement";
+}
+
+function statusIcon(status: SwarmTaskStatus): string {
+	if (status === "merged" || status === "completed" || status === "reviewed") return "✓";
+	if (status === "failed" || status === "merge-conflict") return "✗";
+	if (status === "running" || status === "verifying") return "•";
+	if (status === "skipped") return "-";
+	return "○";
+}
+
+function statusColor(status: string): "success" | "error" | "warning" | "accent" | "muted" {
+	if (status === "done") return "success";
+	if (status === "failed") return "error";
+	if (status === "partial") return "warning";
+	if (status === "running" || status === "merging" || status === "planning") return "accent";
+	return "muted";
+}
+
+function taskColor(status: SwarmTaskStatus): "success" | "error" | "warning" | "accent" | "muted" {
+	if (status === "merged" || status === "completed" || status === "reviewed") return "success";
+	if (status === "failed" || status === "merge-conflict") return "error";
+	if (status === "skipped") return "warning";
+	if (status === "running" || status === "verifying") return "accent";
+	return "muted";
+}
+
+function progressBar(theme: Pick<Theme, "fg">, done: number, total: number, width = 16): string {
+	const filled = total > 0 ? Math.min(width, Math.round((done / total) * width)) : 0;
+	return `${theme.fg("success", "█".repeat(filled))}${theme.fg("muted", "░".repeat(width - filled))}`;
+}
+
+function countsLine(tasks: SwarmDetails["tasks"]): string {
+	const running = tasks.filter((t) => t.status === "running" || t.status === "verifying").length;
+	const failed = tasks.filter((t) => FAILED_STATUSES.has(t.status)).length;
+	const done = tasks.filter((t) => isDoneStatus(t.status)).length;
+	const skipped = tasks.filter((t) => t.status === "skipped").length;
+	const pending = tasks.length - running - failed - done - skipped;
+	const parts: string[] = [];
+	if (running) parts.push(`${running} running`);
+	if (pending) parts.push(`${pending} queued`);
+	if (failed) parts.push(`${failed} failed`);
+	if (skipped) parts.push(`${skipped} skipped`);
+	return parts.join(" · ");
+}
+
+/** All transitive dependencies of a task, in wave then id order. */
+function dependencyClosure(task: SwarmTask, byId: Map<string, SwarmTask>): SwarmTask[] {
+	const seen = new Map<string, SwarmTask>();
+	const visit = (t: SwarmTask) => {
+		for (const id of t.dependsOn ?? []) {
+			const dep = byId.get(id);
+			if (!dep || seen.has(dep.id)) continue;
+			seen.set(dep.id, dep);
+			visit(dep);
+		}
+	};
+	visit(task);
+	return [...seen.values()].sort((a, b) => a.wave - b.wave || a.id.localeCompare(b.id));
 }
 
 function summarizeOutput(output: string): string {
@@ -109,7 +247,18 @@ function formatElapsed(ms: number): string {
 	const secs = Math.max(0, Math.round(ms / 1000));
 	if (secs < 60) return `${secs}s`;
 	const mins = Math.floor(secs / 60);
-	return `${mins}m${String(secs % 60).padStart(2, "0")}s`;
+	if (mins < 60) return `${mins}m${String(secs % 60).padStart(2, "0")}s`;
+	const hours = Math.floor(mins / 60);
+	return `${hours}h${String(mins % 60).padStart(2, "0")}m`;
+}
+
+function formatAge(ms: number): string {
+	const mins = Math.max(0, Math.floor(ms / 60_000));
+	if (mins < 1) return "just now";
+	if (mins < 60) return `${mins}m ago`;
+	const hours = Math.floor(mins / 60);
+	if (hours < 24) return `${hours}h ago`;
+	return `${Math.floor(hours / 24)}d ago`;
 }
 
 /**
@@ -130,14 +279,8 @@ function createSwarmProgressUI(
 	let lastRender = 0;
 	let finished = false;
 
-	const icon = (status: string) =>
-		status === "merged" || status === "completed"
-			? "✓"
-			: status === "failed" || status === "merge-conflict"
-				? "✗"
-				: status === "running" || status === "verifying"
-					? "•"
-					: "○";
+	const taskRank = (status: SwarmTaskStatus): number =>
+		status === "running" || status === "verifying" ? 0 : FAILED_STATUSES.has(status) ? 1 : status === "planned" || status === "pending" ? 2 : 3;
 
 	const render = () => {
 		renderTimer = undefined;
@@ -145,25 +288,40 @@ function createSwarmProgressUI(
 		lastRender = Date.now();
 		const elapsed = formatElapsed(Date.now() - startedAt);
 		const tasks = details?.tasks ?? [];
-		const done = tasks.filter((t) => t.status === "completed" || t.status === "merged").length;
+		const done = tasks.filter((t) => isDoneStatus(t.status)).length;
 		const status = details?.status ?? "planning";
 		const counts = tasks.length > 0 ? ` · ${done}/${tasks.length} done` : "";
 		ctx.ui.setStatus(key, `swarm ${status}${counts} · ${elapsed}`);
 
-		const lines = [`swarm · ${status}${counts} · ${elapsed}`, lastEvent.slice(0, 120)];
-		const shown = tasks.slice(0, 6);
-		for (const t of shown) {
-			const suffix =
-				t.status === "failed" && t.error
-					? ` — ${t.error.slice(0, 70)}`
-					: t.summary
-						? ` — ${t.summary.slice(0, 70)}`
-						: "";
-			lines.push(`${icon(t.status)} ${t.id} ${t.title.slice(0, 64)}${suffix}`);
-		}
-		if (tasks.length > shown.length) lines.push(`… +${tasks.length - shown.length} more task(s)`);
-		if (details?.runDir) lines.push(`logs: ${details.runDir}`);
-		ctx.ui.setWidget(key, lines);
+		// Prefer showing live work, then failures, then queued work. With 50 tasks
+		// the widget stays readable instead of printing the first eight forever.
+		const visible = [...tasks].sort((a, b) => taskRank(a.status) - taskRank(b.status) || a.wave - b.wave || a.id.localeCompare(b.id)).slice(0, 8);
+		const hidden = tasks.length - visible.length;
+		const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+		const spinner = status === "done" ? "✓" : status === "partial" ? "•" : status === "failed" ? "✗" : frames[Math.floor(Date.now() / 250) % frames.length];
+
+		ctx.ui.setWidget(key, (_tui, theme) => {
+			const bar = progressBar(theme, done, tasks.length, 14);
+			const countsText = countsLine(tasks);
+			const model = details?.workerModel ? ` · ${details.workerModel}` : "";
+			const workerCap = details?.maxWorkers ? ` · ${details.maxWorkers} workers` : "";
+			const lines = [
+				`${theme.fg("accent", "◢ swarm")} ${theme.fg("muted", details?.runId ?? "planning")}  ${theme.fg(statusColor(status), status.toUpperCase())}  ${bar}${tasks.length ? theme.fg("muted", ` ${done}/${tasks.length}`) : ""}`,
+				theme.fg("dim", `goal  ${goal.slice(0, 110)}`),
+				theme.fg("dim", `${elapsed}${countsText ? ` · ${countsText}` : " · starting"}${workerCap}${model}`),
+				`${theme.fg(statusColor(status), spinner)} ${theme.fg("muted", lastEvent.slice(0, 120))}`,
+			];
+			for (const t of visible) {
+				const role = theme.fg("dim", `[${roleTag(t.role)}]`);
+				let line = `${theme.fg(taskColor(t.status), statusIcon(t.status))} ${role} ${theme.fg("accent", t.id)} ${t.title.slice(0, 56)}`;
+				if (FAILED_STATUSES.has(t.status) && t.error) line += ` ${theme.fg("error", t.error.slice(0, 64))}`;
+				else if (t.summary) line += ` ${theme.fg("dim", t.summary.slice(0, 64))}`;
+				lines.push(line);
+			}
+			if (hidden > 0) lines.push(theme.fg("dim", `… ${hidden} more task(s)`));
+			if (details?.runDir) lines.push(theme.fg("dim", `logs  ${details.runDir}`));
+			return new Text(lines.join("\n"), 0, 0);
+		});
 	};
 
 	const schedule = () => {
@@ -172,7 +330,7 @@ function createSwarmProgressUI(
 		renderTimer = setTimeout(render, wait);
 	};
 
-	// Keep the elapsed clock moving even while a worker is quietly thinking.
+	// Keep the spinner and elapsed clock moving even while workers think.
 	const tick = setInterval(render, 1000);
 	(tick as { unref?: () => void }).unref?.();
 	render();
@@ -219,6 +377,7 @@ async function runSwarm(
 		cwd: dctx.cwd,
 		worktreesUsed: false,
 		verify: req.verify,
+		maxWorkers: req.maxWorkers,
 		tasks: [],
 	};
 	await saveState(dctx.cwd, state);
@@ -246,6 +405,7 @@ async function runSwarm(
 	const failModels = async (report: string) => {
 		state.status = "failed";
 		state.mergeReport = report;
+		state.finishedAt = Date.now();
 		await saveState(dctx.cwd, state);
 		return { report: `Swarm ${runId} failed: ${report}`, state, isError: true };
 	};
@@ -267,6 +427,7 @@ async function runSwarm(
 		if (authErr) return failModels(authErr);
 		notes.push(`planner model: ${planner.canonical}`);
 	}
+	state.plannerModel = planner?.canonical ?? (dctx.model ? `${dctx.model.provider}/${dctx.model.id}` : undefined);
 	let workerModelArg: string | undefined;
 	if (req.workerModel) {
 		const resolved = resolveModel(dctx.modelRegistry, req.workerModel);
@@ -281,11 +442,11 @@ async function runSwarm(
 	let tasks: SwarmTask[];
 	let fallbackNote = "";
 	if (req.tasks && req.tasks.length > 0) {
-		tasks = normalizeTasks(req.tasks.slice(0, 12));
+		tasks = normalizeTasks(req.tasks.slice(0, req.maxTasks));
 		notes.push(`${tasks.length} caller-supplied tasks (no planner pass)`);
 	} else {
 		const repoContext = `${map.slice(0, 4000)}\n\n${conventions.slice(0, 1500)}`;
-		const { tasks: inputs, fallback, rawReply } = await decomposeGoal(dctx, req.goal, repoContext, planner?.model);
+		const { tasks: inputs, fallback, rawReply } = await decomposeGoal(dctx, req.goal, repoContext, planner?.model, req.maxTasks);
 		tasks = normalizeTasks(inputs);
 		if (fallback) {
 			fallbackNote = rawReply ?? "planner fallback";
@@ -321,9 +482,12 @@ async function runSwarm(
 	const waves = groupWaves(tasks);
 	const concurrency = req.sequential ? 1 : Math.max(1, Math.min(req.maxWorkers, MAX_WORKERS));
 	const dispatchModel = workerModelArg ?? (dctx.model ? `${dctx.model.provider}/${dctx.model.id}` : undefined);
+	state.workerModel = dispatchModel;
+	state.maxWorkers = concurrency;
 
 	if (req.dryRun) {
 		state.status = "done";
+		state.finishedAt = Date.now();
 		state.mergeReport = "dry run — no workers spawned, no worktrees created";
 		await saveState(dctx.cwd, state);
 		return { report: planReport(state, waves, notes, dir), state, isError: false };
@@ -339,6 +503,7 @@ async function runSwarm(
 			);
 		} catch (err) {
 			state.status = "failed";
+			state.finishedAt = Date.now();
 			await saveState(dctx.cwd, state);
 			return { report: `Swarm ${runId} failed during worktree setup: ${String(err)}`, state, isError: true };
 		}
@@ -347,10 +512,11 @@ async function runSwarm(
 
 	// -- waves ----------------------------------------------------------------
 	const timeoutMs = Math.max(1, Math.min(req.timeoutMinutes, MAX_TIMEOUT_MINUTES)) * 60_000;
+	const byId = new Map(tasks.map((t) => [t.id, t]));
 
 	for (const wave of waves) {
 		const completedSoFar = tasks
-			.filter((t) => t.status === "merged" || t.status === "completed")
+			.filter((t) => isDoneStatus(t.status))
 			.map((t) => ({ id: t.id, title: t.title, summary: t.summary ?? "(no summary)" }));
 		const header = buildBriefingHeader({
 			goal: req.goal,
@@ -363,19 +529,55 @@ async function runSwarm(
 		});
 
 		await mapWithConcurrencyLimit(wave, concurrency, async (task) => {
+			const progress = (msg: string) =>
+				onProgress?.({ content: [{ type: "text", text: `[${runId}] ${msg}` }], details: toDetails(state) });
+
+			// Dependencies gate the task. Skip rather than spawn work against
+			// missing/failed prerequisites.
+			const deps = dependencyClosure(task, byId);
+			const blocked = deps.find((d) => !isDoneStatus(d.status));
+			if (blocked) {
+				task.status = "skipped";
+				task.error = `dependency ${blocked.id} ${blocked.status}`;
+				if (!req.keepWorktrees && task.worktree) {
+					await removeWorktree(pi.exec, dctx.cwd, task.worktree, task.branch);
+					task.worktree = undefined;
+					task.branch = undefined;
+				}
+				await saveState(dctx.cwd, state);
+				emit(state);
+				return;
+			}
+
+			// Test/review legs must see the code their dependencies produced.
+			// Apply their patches as a synthetic baseline commit so this task's own
+			// diff (and merge) contains only its changes.
+			if (worktreesUsed && task.worktree && deps.some((d) => d.worktree)) {
+				task.status = "running";
+				await saveState(dctx.cwd, state);
+				try {
+					const applied = await applyDependencyBaseline(pi.exec, task.worktree, deps, progress);
+					if (applied.length > 0) progress(`baseline from ${applied.join(", ")} applied`);
+				} catch (err) {
+					task.status = "failed";
+					task.error = `dependency baseline failed: ${String(err).slice(0, 400)}`;
+					await saveState(dctx.cwd, state);
+					emit(state);
+					return;
+				}
+			}
+
 			task.status = "running";
 			await saveState(dctx.cwd, state);
 			const taskCwd = task.worktree ?? dctx.cwd;
 			const prompt = buildTaskPrompt(task, header);
-			const progress = (msg: string) =>
-				onProgress?.({ content: [{ type: "text", text: `[${runId}] ${msg}` }], details: toDetails(state) });
 
 			let res = await runWorker({
 				taskId: task.id,
 				taskTitle: task.title,
 				prompt,
 				cwd: taskCwd,
-				systemPrompt: WORKER_SYSTEM_PROMPT,
+				systemPrompt: workerSystemPrompt(task.role),
 				model: dispatchModel,
 				thinking: dctx.thinkingLevel,
 				timeoutMs,
@@ -391,8 +593,8 @@ async function runSwarm(
 				return;
 			}
 
-			// Verify (worktree runs only) + one fixer retry.
-			if (res.status === "completed" && task.worktree && req.verify) {
+			// Verify (worktree runs only) + one fixer retry. Review legs are read-only.
+			if (res.status === "completed" && task.role !== "review" && task.worktree && req.verify) {
 				task.status = "verifying";
 				const check = await verifyWorktree(pi.exec, task.worktree, req.verify, task.id, progress);
 				task.verifyOutput = check.output;
@@ -404,7 +606,7 @@ async function runSwarm(
 						taskTitle: `${task.title} (fixer retry)`,
 						prompt: `${prompt}${FIXER_SUFFIX(check.output)}`,
 						cwd: taskCwd,
-						systemPrompt: WORKER_SYSTEM_PROMPT,
+						systemPrompt: workerSystemPrompt(task.role),
 						model: dispatchModel,
 						thinking: dctx.thinkingLevel,
 						timeoutMs,
@@ -429,6 +631,7 @@ async function runSwarm(
 			if (res.status === "completed") {
 				task.status = "completed";
 				task.summary = summarizeOutput(res.output);
+				if (task.role === "review") task.report = digestOutput(res.output, 8000);
 				task.usage = { input: res.usage.input, output: res.usage.output, cost: res.usage.cost, turns: res.usage.turns };
 				// Persist the digest next to the full log for handoffs that outlive this context.
 				const { appendFile } = await import("node:fs/promises");
@@ -458,8 +661,8 @@ async function runSwarm(
 		// No worktrees: workers edited the shared tree in place. Just record diffs.
 		for (const t of tasks) {
 			if (t.status === "completed") {
-				t.status = "merged";
-				t.filesChanged = t.files ?? [];
+				t.status = t.role === "review" ? "reviewed" : "merged";
+				t.filesChanged = t.role === "review" ? [] : (t.files ?? []);
 			}
 		}
 		state.mergeReport = "no worktrees — workers edited the shared tree directly; review with git status/diff";
@@ -467,6 +670,7 @@ async function runSwarm(
 
 	// -- optional reviewer ------------------------------------------------------
 	let reviewSection = "";
+	let reviewerUsage: SwarmUsage | undefined;
 	if (req.review && git.isRepo && git.commit) {
 		const stat = await pi.exec("git", ["diff", "--stat", git.commit], { cwd: dctx.cwd, timeout: 30_000 }).catch(() => null);
 		const diffStat = stat && stat.code === 0 ? stat.stdout.trim().slice(0, 3000) : "(diff unavailable)";
@@ -491,13 +695,25 @@ async function runSwarm(
 				logPath: taskLogPath(dctx.cwd, runId, "review"),
 			}).catch(() => null);
 			if (review && review.status === "completed" && review.output.trim() && review.output !== "(no output)") {
-				reviewSection = `\n## Reviewer verdict\n${digestOutput(review.output, 3000)}`;
+				reviewSection = `## Reviewer verdict\n${digestOutput(review.output, 3000)}`;
+				reviewerUsage = review.usage;
 			}
 		}
 	}
 
-	const failed = tasks.filter((t) => t.status === "failed" || t.status === "merge-conflict");
-	state.status = failed.length === 0 ? "done" : tasks.some((t) => t.status === "merged") ? "partial" : "failed";
+	// Collect role-based review legs plus the optional reviewer pass.
+	// Keep the report-facing digest tight: verdict + critical/warning findings.
+	const roleReviews = tasks
+		.filter((t) => t.role === "review" && t.report)
+		.map((t) => `### ${t.id} — ${t.title}\n${digestReview(t.report!)}`)
+		.join("\n\n");
+	state.review = [roleReviews, reviewSection ? digestReview(reviewSection, 1200) : ""].filter(Boolean).join("\n\n") || undefined;
+
+	const failed = tasks.filter((t) => FAILED_STATUSES.has(t.status) || t.status === "skipped");
+	const done = tasks.filter((t) => isDoneStatus(t.status));
+	state.status = failed.length === 0 ? "done" : done.length > 0 ? "partial" : "failed";
+	state.finishedAt = Date.now();
+	state.usage = aggregateUsage(tasks, reviewerUsage);
 	await saveState(dctx.cwd, state);
 
 	try {
@@ -505,66 +721,163 @@ async function runSwarm(
 			runId,
 			goal: req.goal.slice(0, 500),
 			status: state.status,
-			tasks: tasks.map((t) => `${t.id}:${t.status}`).join(","),
+			tasks: tasks.map((t) => `${t.id}:${t.role}:${t.status}`).join(","),
 		});
 	} catch {
 		/* session persistence is best-effort */
 	}
 
-	return { report: finalReport(state, notes, dir, reviewSection, req), state, isError: state.status === "failed" };
+	return { report: finalReport(state, notes, dir), state, isError: state.status === "failed" };
 }
 
 function reportLine(state: SwarmRunState): string {
 	if (state.tasks.length === 0) return `Swarm ${state.runId}: ${state.status}…`;
-	const done = state.tasks.filter((t) => ["completed", "merged"].includes(t.status)).length;
+	const done = state.tasks.filter((t) => isDoneStatus(t.status)).length;
 	return `Swarm ${state.runId}: ${done}/${state.tasks.length} tasks done (status: ${state.status})`;
 }
 
 function planReport(state: SwarmRunState, waves: SwarmTask[][], notes: string[], dir: string): string {
-	const waveLines = waves.map((w, i) => `wave ${i} [${w.map((t) => t.id).join(", ")}]: ${w.map((t) => t.title).join(" | ")}`);
+	const roleCounts = (["implement", "test", "review"] as SwarmRole[])
+		.map((role) => ({ role, count: state.tasks.filter((t) => t.role === role).length }))
+		.filter((r) => r.count > 0)
+		.map((r) => `${r.count} ${roleTag(r.role)}`)
+		.join(" · ");
+	const waveLines = waves.map((wave, i) =>
+		[
+			`wave ${i} · ${wave.length} task(s)${wave.length > 1 ? " (parallel)" : ""}`,
+			...wave.map((t) => {
+				const deps = t.dependsOn?.length ? ` ← ${t.dependsOn.join(", ")}` : "";
+				const files = t.files?.length
+					? ` · ${t.files.slice(0, 3).join(", ")}${t.files.length > 3 ? "…" : ""}`
+					: "";
+				return `  ${statusIcon(t.status)} ${t.id} [${roleTag(t.role)}] ${t.title}${deps}${files}`;
+			}),
+		].join("\n"),
+	);
 	return [
-		`Swarm ${state.runId} — DRY RUN (no workers spawned)`,
+		`◢ Swarm ${state.runId} — DRY RUN (no workers spawned)`,
 		`Goal: ${state.goal}`,
-		`Worktrees: ${state.worktreesUsed ? "yes" : "no"}${state.baseBranch ? ` (from ${state.baseBranch}@${state.baseCommit?.slice(0, 8)})` : ""}`,
-		``,
-		`Plan (${state.tasks.length} tasks, ${waves.length} waves):`,
-		...state.tasks.map(
-			(t) => `- ${t.id} (wave ${t.wave}): ${t.title}${t.files?.length ? ` [${t.files.join(", ")}]` : ""}${t.dependsOn?.length ? ` after ${t.dependsOn.join(",")}` : ""}`,
-		),
+		`Plan: ${state.tasks.length} task(s) in ${waves.length} wave(s)${roleCounts ? ` · ${roleCounts}` : ""}`,
+		`Mode: ${state.worktreesUsed ? `worktrees from ${state.baseBranch}@${state.baseCommit?.slice(0, 8)}` : "shared tree"}${state.maxWorkers ? ` · up to ${state.maxWorkers} workers` : ""}${state.verify ? ` · verify \`${state.verify}\`` : ""}`,
 		``,
 		...waveLines,
 		notes.length ? `\nNotes:\n- ${notes.join("\n- ")}` : "",
 		`\nRun dir: ${dir}`,
-	].join("\n");
+	].filter(Boolean).join("\n");
 }
 
-function finalReport(state: SwarmRunState, notes: string[], dir: string, review: string, req: SwarmRequest): string {
-	const icon = (s: string) => (s === "merged" || s === "completed" ? "✓" : s === "failed" || s === "merge-conflict" ? "✗" : "•");
-	const lines = [
-		`Swarm ${state.runId}: ${state.status.toUpperCase()} — ${state.tasks.filter((t) => t.status === "merged").length}/${state.tasks.length} merged`,
-		`Goal: ${state.goal}`,
-		`Mode: ${state.worktreesUsed ? `worktrees from ${state.baseBranch}@${state.baseCommit?.slice(0, 8)}` : "shared tree"}${req.verify ? `, verify: \`${req.verify}\`` : ""}`,
-		``,
-		...state.tasks.map((t) => {
-			const extra =
-				t.status === "merged" || t.status === "completed"
-					? ` — ${t.summary ?? ""}${t.filesChanged?.length ? ` (${t.filesChanged.length} files)` : ""}`
-					: t.status === "failed"
-						? ` — FAILED: ${(t.error ?? "").slice(0, 200)}`
-						: t.status === "merge-conflict"
-							? ` — CONFLICT (worktree kept at ${t.worktree})`
+/** Compact a review report to its verdict plus critical/warning findings. */
+function digestReview(text: string, budget = 1200): string {
+	const section = (name: string) =>
+		new RegExp(`## ${name}\\s*\\n([\\s\\S]*?)(?=\\n## |$)`, "i").exec(text)?.[1]?.trim() ?? "";
+	const findings = section("Findings")
+		.split("\n")
+		.filter((line) => /\[(critical|warning)\]/i.test(line))
+		.join("\n");
+	const verdict = section("Verdict");
+	const compact = [verdict, findings].filter(Boolean).join("\n\n") || text.trim();
+	if (compact.length <= budget) return compact;
+	return `${compact.slice(0, budget)}\n…[review truncated — full report in state.json/logs]`;
+}
+
+/** Apply digestReview per review section, including runs stored before digesting. */
+function compactReviewSections(text: string, budget = 900): string {
+	return text
+		.split(/\n(?=### )/)
+		.map((part) => {
+			const header = /^### (.*)\n/.exec(part);
+			if (!header) return digestReview(part, budget);
+			return `### ${header[1]}\n${digestReview(part.slice(header[0].length), budget)}`;
+		})
+		.join("\n\n");
+}
+
+function finalReport(state: SwarmRunState, notes: string[], dir: string): string {
+	const total = state.tasks.length;
+	const done = state.tasks.filter((t) => isDoneStatus(t.status));
+	const merged = state.tasks.filter((t) => t.status === "merged");
+	const reviewed = state.tasks.filter((t) => t.status === "reviewed");
+	const problems = state.tasks.filter((t) => FAILED_STATUSES.has(t.status) || t.status === "skipped");
+	const duration = state.finishedAt ? formatElapsed(state.finishedAt - state.createdAt) : undefined;
+	const usage = formatUsage(state.usage);
+
+	const taskLine = (t: SwarmTask): string => {
+		const extra =
+			t.status === "merged" || t.status === "completed" || t.status === "reviewed"
+				? ` — ${t.summary ?? ""}${t.filesChanged?.length ? ` (${t.filesChanged.length} files)` : ""}`
+				: t.status === "failed"
+					? ` — FAILED: ${(t.error ?? "").slice(0, 200)}`
+					: t.status === "merge-conflict"
+						? ` — CONFLICT (worktree kept)${t.error ? `: ${t.error.slice(0, 160)}` : ""}`
+						: t.status === "skipped"
+							? ` — SKIPPED: ${(t.error ?? "").slice(0, 160)}`
 							: ` — ${t.status}`;
-			return `${icon(t.status)} ${t.id} ${t.title}${extra}`;
-		}),
+		return `${statusIcon(t.status)} ${t.id} [${roleTag(t.role)}] ${t.title}${extra}`;
+	};
+
+	// Keep large runs readable: full list for normal swarms, problems + a
+	// sample of completed work for 50-task fan-outs.
+	const listed = total <= 16 ? state.tasks : [...problems, ...done.filter((t) => t.status === "merged").slice(0, 8)];
+
+	const resultBits = [
+		`${done.length}/${total} done`,
+		merged.length ? `${merged.length} merged` : "",
+		reviewed.length ? `${reviewed.length} reviewed` : "",
+		problems.length ? `${problems.length} failed/skipped` : "",
+		duration,
+		usage,
+	].filter(Boolean);
+
+	const modeBits = [
+		state.worktreesUsed
+			? `worktrees from ${state.baseBranch}@${state.baseCommit?.slice(0, 8)}`
+			: "shared tree",
+		state.maxWorkers ? `up to ${state.maxWorkers} workers` : "",
+		state.workerModel,
+		state.verify ? `verify \`${state.verify}\`` : "",
+	].filter(Boolean);
+
+	return [
+		`◢ Swarm ${state.runId} — ${state.status.toUpperCase()}`,
+		`Goal: ${state.goal}`,
+		`Mode: ${modeBits.join(" · ")}`,
+		`Result: ${resultBits.join(" · ")}`,
+		``,
+		`Tasks:`,
+		...listed.map(taskLine),
+		total > listed.length ? `  … ${total - listed.length} more task(s) — see state.json` : "",
 		``,
 		`Merge:\n${state.mergeReport ?? "(none)"}`,
-		review,
+		state.review ? `\nReviews:\n${compactReviewSections(state.review)}` : "",
 		notes.length ? `\nNotes:\n- ${notes.join("\n- ")}` : "",
-		`\nFull logs: ${dir}/logs/ — state: ${dir}/state.json`,
+		`\nLogs: ${dir}/logs/ · state: ${dir}/state.json`,
 		state.status !== "done"
 			? `Next: /swarm-merge ${state.runId} to retry the merge, /swarm-cleanup ${state.runId} to remove worktrees`
 			: `Cleanup: /swarm-cleanup ${state.runId}`,
-	].filter(Boolean);
+	].filter(Boolean).join("\n");
+}
+
+async function formatRunList(cwd: string, runs: Array<{ runId: string; mtime: number }>): Promise<string> {
+	const lines = [`Recent swarm runs in ${cwd}:`];
+	for (const r of runs.slice(0, 12)) {
+		const s = await loadState(cwd, r.runId);
+		if (!s) {
+			lines.push(`? ${r.runId}  unreadable state`);
+			continue;
+		}
+		const done = s.tasks.filter((t) => isDoneStatus(t.status)).length;
+		const problems = s.tasks.filter((t) => FAILED_STATUSES.has(t.status) || t.status === "skipped").length;
+		const icon = s.status === "done" ? "✓" : s.status === "partial" ? "•" : s.status === "failed" ? "✗" : "…";
+		const usage = formatUsage(s.usage);
+		const bits = [
+			`${done}/${s.tasks.length} done`,
+			problems ? `${problems} failed` : "",
+			usage,
+			formatAge(Date.now() - s.createdAt),
+			s.goal.slice(0, 64),
+		].filter(Boolean);
+		lines.push(`${icon} ${s.runId}  ${s.status.toUpperCase().padEnd(7)}  ${bits.join(" · ")}`);
+	}
 	return lines.join("\n");
 }
 
@@ -575,6 +888,11 @@ function finalReport(state: SwarmRunState, notes: string[], dir: string, review:
 const SwarmTaskSchema = Type.Object({
 	title: Type.String({ description: "Short task title" }),
 	detail: Type.String({ description: "Full implementation brief: exact files, functions, done criteria" }),
+	role: Type.Optional(
+		Type.Union([Type.Literal("implement"), Type.Literal("test"), Type.Literal("review")], {
+			description: "Leg type: implement writes code, test writes/runs tests, review is read-only. Default: implement",
+		}),
+	),
 	files: Type.Optional(Type.Array(Type.String(), { description: "Files this task owns (exclusive write access)" })),
 	dependsOn: Type.Optional(Type.Array(Type.String(), { description: "Task ids that must finish first (t1, t2…)" })),
 	acceptance: Type.Optional(Type.String({ description: "How to tell the task is done" })),
@@ -587,7 +905,8 @@ const SwarmParams = Type.Object({
 			description: "Pre-decomposed tasks (skip the planner pass). Ids t1..tn assigned in order.",
 		}),
 	),
-	maxWorkers: Type.Optional(Type.Number({ description: "Max parallel workers, 1-8. Default: 4" })),
+	maxWorkers: Type.Optional(Type.Number({ description: "Max parallel workers, 1-50. Default: 8" })),
+	maxTasks: Type.Optional(Type.Number({ description: "Max planned tasks for large fan-outs, 1-50. Default: 12" })),
 	sequential: Type.Optional(Type.Boolean({ description: "Run one worker at a time. Default: false" })),
 	useWorktrees: Type.Optional(Type.Boolean({ description: "Isolate each task in a git worktree. Default: true" })),
 	verify: Type.Optional(Type.String({ description: "Shell command run in each worktree before merge (e.g. npm test)" })),
@@ -603,6 +922,7 @@ function paramsToRequest(params: {
 	goal: string;
 	tasks?: SwarmTaskInput[];
 	maxWorkers?: number;
+	maxTasks?: number;
 	sequential?: boolean;
 	useWorktrees?: boolean;
 	verify?: string;
@@ -617,6 +937,7 @@ function paramsToRequest(params: {
 		goal: params.goal,
 		tasks: params.tasks,
 		maxWorkers: Math.max(1, Math.min(params.maxWorkers ?? DEFAULT_WORKERS, MAX_WORKERS)),
+		maxTasks: Math.max(1, Math.min(params.maxTasks ?? 12, MAX_TASKS)),
 		sequential: params.sequential ?? false,
 		useWorktrees: params.useWorktrees ?? true,
 		verify: params.verify?.trim() || undefined,
@@ -658,11 +979,73 @@ function driverCtxFromCommand(ctx: ExtensionCommandContext): DriverCtx {
 // ---------------------------------------------------------------------------
 
 export default function swarmExtension(pi: ExtensionAPI): void {
+	// Swarm mode is an explicit opt-in: the heavy tools, 50-way fan-out, and
+	// multi-leg (implement/test/review) planning are only active when enabled.
+	const SWARM_TOOL_NAMES = ["swarm", "swarm_status", "swarm_merge", "swarm_cleanup"];
+	let swarmModeEnabled = false;
+
+	const disabledResult = () => ({
+		content: [{ type: "text" as const, text: "Swarm mode is off. Enable it with /swarm-mode on." }],
+		details: {},
+		isError: true,
+	});
+
+	const applySwarmMode = (
+		enabled: boolean,
+		ctx: ExtensionContext,
+		opts: { persist?: boolean; notify?: boolean } = {},
+	) => {
+		swarmModeEnabled = enabled;
+		const base = pi.getActiveTools().filter((name) => !SWARM_TOOL_NAMES.includes(name));
+		pi.setActiveTools(enabled ? [...base, ...SWARM_TOOL_NAMES] : base);
+		ctx.ui.setStatus("swarm-mode", enabled ? "◢ swarm mode" : undefined);
+		if (opts.persist !== false) pi.appendEntry("swarm-mode", { enabled });
+		if (opts.notify) {
+			ctx.ui.notify(
+				enabled
+					? "Swarm mode enabled — /swarm and the swarm tools are available."
+					: "Swarm mode disabled — swarm tools hidden.",
+				"info",
+			);
+		}
+	};
+
+	pi.registerFlag("swarm", {
+		description: "Start with swarm mode enabled",
+		type: "boolean",
+		default: false,
+	});
+
+	pi.registerCommand("swarm-mode", {
+		description: "Toggle swarm mode. /swarm-mode [on|off]",
+		handler: async (args, ctx) => {
+			const arg = args.trim().toLowerCase();
+			if (arg && arg !== "on" && arg !== "off" && arg !== "toggle") {
+				ctx.ui.notify("Usage: /swarm-mode [on|off|toggle]", "warning");
+				return;
+			}
+			const next = arg === "on" ? true : arg === "off" ? false : !swarmModeEnabled;
+			applySwarmMode(next, ctx, { notify: true });
+		},
+	});
+
+	pi.on("session_start", async (_event, ctx) => {
+		let enabled = pi.getFlag("swarm") === true;
+		for (const entry of ctx.sessionManager.getEntries()) {
+			if (entry.type === "custom" && entry.customType === "swarm-mode") {
+				enabled = Boolean((entry.data as { enabled?: boolean } | undefined)?.enabled);
+			}
+		}
+		applySwarmMode(enabled, ctx, { persist: false });
+	});
+
 	pi.registerTool({
 		name: "swarm",
 		label: "Swarm",
 		description: [
 			"Run a goal as a parallel swarm: decompose into tasks, fan out to isolated subagents (one git worktree each), verify, and merge back.",
+			"Requires swarm mode: enable it with /swarm-mode on (or start pi with --swarm).",
+			"Supports up to 50 parallel workers/tasks and heterogeneous legs: implement (writes code), test (writes/runs tests against dependency changes), and review (read-only audit).",
 			"Use swarm when a task splits into 2+ independent pieces (multi-file features, parallel refactors, test+impl, docs+code).",
 			"Do NOT use for single-file tweaks or strictly sequential work — the orchestration overhead is not worth it.",
 			"Returns a digest only (full worker logs stay on disk) to protect main-context tokens.",
@@ -670,10 +1053,11 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 		parameters: SwarmParams,
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			void toolCallId;
+			if (!swarmModeEnabled) return disabledResult();
 			if (!params.goal?.trim()) {
 				return {
 					content: [{ type: "text", text: "swarm needs a non-empty goal." }],
-					details: { runId: "none", status: "failed", tasks: [], isError: true } satisfies SwarmDetails,
+					details: { runId: "none", goal: "", status: "failed", tasks: [], isError: true } satisfies SwarmDetails,
 					isError: true,
 				};
 			}
@@ -686,49 +1070,91 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 			return { content: [{ type: "text", text: report }], details: toDetails(state), isError };
 		},
 		renderCall(args, theme) {
-			let text = `${theme.fg("toolTitle", theme.bold("swarm"))} ${theme.fg("accent", String(args.goal ?? "").slice(0, 80))}`;
+			let text = `${theme.fg("toolTitle", theme.bold("◢ swarm"))} ${theme.fg("accent", String(args.goal ?? "").slice(0, 90))}`;
 			const flags: string[] = [];
+			if (args.tasks?.length) flags.push(`${args.tasks.length} tasks`);
+			if (args.maxTasks) flags.push(`max ${args.maxTasks} tasks`);
+			if (args.maxWorkers) flags.push(`${args.maxWorkers} workers`);
 			if (args.workerModel) flags.push(`workers: ${args.workerModel}`);
 			if (args.plannerModel) flags.push(`planner: ${args.plannerModel}`);
 			if (args.sequential) flags.push("sequential");
 			if (args.useWorktrees === false) flags.push("no-worktree");
 			if (args.dryRun) flags.push("dry-run");
-			if (args.maxWorkers) flags.push(`${args.maxWorkers} workers`);
 			if (args.verify) flags.push(`verify: ${args.verify}`);
-			if (flags.length) text += theme.fg("muted", ` [${flags.join(", ")}]`);
+			if (args.review) flags.push("reviewer");
+			if (flags.length) text += `\n${theme.fg("muted", flags.join(" · "))}`;
 			return new Text(text, 0, 0);
 		},
 		renderResult(result, { expanded }, theme) {
 			const details = result.details as SwarmDetails | undefined;
-			if (!details || details.tasks.length === 0) {
+			if (!details || !details.tasks || details.tasks.length === 0) {
 				const text = result.content[0];
 				return new Text(text?.type === "text" ? text.text : "(no output)", 0, 0);
 			}
 			const mdTheme = getMarkdownTheme();
-			const icon = (s: string) =>
-				s === "merged" || s === "completed" ? theme.fg("success", "✓") : s === "failed" || s === "merge-conflict" ? theme.fg("error", "✗") : theme.fg("warning", "•");
+			const total = details.tasks.length;
+			const done = details.tasks.filter((t) => isDoneStatus(t.status)).length;
+			const problems = details.tasks.filter((t) => FAILED_STATUSES.has(t.status) || t.status === "skipped").length;
+			const duration = details.durationMs ? formatElapsed(details.durationMs) : "";
+			const usage = formatUsage(details.usage);
+			const statusText = theme.fg(statusColor(details.status), details.status.toUpperCase());
+			const header = `${theme.fg("toolTitle", theme.bold("◢ swarm"))} ${theme.fg("accent", details.runId)}  ${statusText}  ${progressBar(theme, done, total, 12)} ${theme.fg("muted", `${done}/${total}`)}${duration ? theme.fg("dim", ` · ${duration}`) : ""}${usage ? theme.fg("dim", ` · ${usage}`) : ""}`;
+
 			if (!expanded) {
-				let text = `${theme.fg("toolTitle", theme.bold("swarm"))} ${theme.fg("accent", details.runId)} ${theme.fg("muted", details.status)}`;
-				for (const t of details.tasks) {
-					text += `\n${icon(t.status)} ${theme.fg("accent", t.id)} ${t.title}`;
-					if (t.status === "failed" && t.error) text += ` ${theme.fg("error", t.error.slice(0, 100))}`;
-					else if (t.summary) text += ` ${theme.fg("dim", t.summary.slice(0, 100))}`;
+				const lines = [header];
+				if (details.goal) lines.push(theme.fg("dim", details.goal.slice(0, 110)));
+				const counts = countsLine(details.tasks);
+				if (counts) lines.push(theme.fg("muted", counts));
+				// Keep collapsed output compact on 50-task runs: live/failed first.
+				const rank = (t: SwarmDetails["tasks"][number]) =>
+					t.status === "running" || t.status === "verifying" ? 0 : FAILED_STATUSES.has(t.status) ? 1 : isDoneStatus(t.status) ? 3 : 2;
+				const shown = [...details.tasks].sort((a, b) => rank(a) - rank(b) || a.wave - b.wave).slice(0, 6);
+				for (const t of shown) {
+					let line = `${theme.fg(taskColor(t.status), statusIcon(t.status))} ${theme.fg("dim", `[${roleTag(t.role)}]`)} ${theme.fg("accent", t.id)} ${t.title.slice(0, 68)}`;
+					if (FAILED_STATUSES.has(t.status) && t.error) line += ` ${theme.fg("error", t.error.slice(0, 90))}`;
+					else if (t.summary) line += ` ${theme.fg("dim", t.summary.slice(0, 90))}`;
+					lines.push(line);
 				}
-				if (details.mergeReport) text += `\n${theme.fg("dim", details.mergeReport.split("\n")[0])}`;
-				return new Text(text, 0, 0);
+				if (total > shown.length) lines.push(theme.fg("dim", `… ${total - shown.length} more task(s)${problems ? ` · ${problems} failed` : ""}`));
+				if (details.mergeReport) lines.push(theme.fg("dim", details.mergeReport.split("\n")[0]));
+				return new Text(lines.join("\n"), 0, 0);
 			}
+
 			const c = new Container();
-			c.addChild(new Text(`${theme.fg("toolTitle", theme.bold("swarm"))} ${theme.fg("accent", details.runId)} ${theme.fg("muted", details.status)}`, 0, 0));
+			c.addChild(new Text(header, 0, 0));
+			if (details.goal) c.addChild(new Text(theme.fg("dim", `goal  ${details.goal}`), 0, 0));
+			const modeBits = [
+				details.maxWorkers ? `up to ${details.maxWorkers} workers` : "",
+				details.workerModel,
+				details.verify ? `verify \`${details.verify}\`` : "",
+			].filter(Boolean);
+			if (modeBits.length) c.addChild(new Text(theme.fg("muted", modeBits.join(" · ")), 0, 0));
+
+			const byWave = new Map<number, SwarmDetails["tasks"]>();
 			for (const t of details.tasks) {
+				const list = byWave.get(t.wave) ?? [];
+				list.push(t);
+				byWave.set(t.wave, list);
+			}
+			for (const wave of [...byWave.keys()].sort((a, b) => a - b)) {
 				c.addChild(new Spacer(1));
-				c.addChild(new Text(`${icon(t.status)} ${theme.fg("accent", `${t.id} (wave ${t.wave})`)} ${t.title}`, 0, 0));
-				if (t.summary) c.addChild(new Text(theme.fg("dim", t.summary), 0, 0));
-				if (t.filesChanged?.length) c.addChild(new Text(theme.fg("muted", `files: ${t.filesChanged.join(", ").slice(0, 300)}`), 0, 0));
-				if (t.error) c.addChild(new Text(theme.fg("error", t.error.slice(0, 500)), 0, 0));
+				c.addChild(new Text(theme.fg("muted", `wave ${wave} · ${byWave.get(wave)!.length} task(s)`), 0, 0));
+				for (const t of byWave.get(wave)!) {
+					let line = `${theme.fg(taskColor(t.status), statusIcon(t.status))} ${theme.fg("accent", t.id)} ${theme.fg("dim", `[${roleTag(t.role)}]`)} ${t.title}`;
+					if (t.summary) line += `\n  ${theme.fg("dim", t.summary)}`;
+					if (t.filesChanged?.length) line += `\n  ${theme.fg("muted", `files: ${t.filesChanged.join(", ").slice(0, 300)}`)}`;
+					if (t.error) line += `\n  ${theme.fg("error", t.error.slice(0, 500))}`;
+					if (t.usage) line += `\n  ${theme.fg("dim", formatUsage(t.usage))}`;
+					c.addChild(new Text(line, 0, 0));
+				}
 			}
 			if (details.mergeReport) {
 				c.addChild(new Spacer(1));
 				c.addChild(new Markdown(`**Merge**\n${details.mergeReport}`, 0, 0, mdTheme));
+			}
+			if (details.review) {
+				c.addChild(new Spacer(1));
+				c.addChild(new Markdown(`**Review legs**\n${details.review}`, 0, 0, mdTheme));
 			}
 			if (details.runDir) c.addChild(new Text(theme.fg("dim", `run dir: ${details.runDir}`), 0, 0));
 			return c;
@@ -743,25 +1169,18 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 			runId: Type.Optional(Type.String({ description: "Run id; omit to list recent runs" })),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
+			if (!swarmModeEnabled) return disabledResult();
 			if (!params.runId) {
 				const runs = await listRuns(ctx.cwd);
 				if (runs.length === 0) return { content: [{ type: "text", text: "No swarm runs yet." }], details: { runs: [] } };
-				const lines: string[] = [];
-				for (const r of runs.slice(0, 10)) {
-					const s = await loadState(ctx.cwd, r.runId);
-					lines.push(
-						s
-							? `${s.runId}: ${s.status} — ${s.tasks.filter((t) => t.status === "merged").length}/${s.tasks.length} merged — ${s.goal.slice(0, 80)}`
-							: `${r.runId}: (unreadable state)`,
-					);
-				}
-				return { content: [{ type: "text", text: lines.join("\n") }], details: { runs: lines } };
+				const text = await formatRunList(ctx.cwd, runs);
+				return { content: [{ type: "text", text }], details: { runs: text.split("\n") } };
 			}
 			const s = await loadState(ctx.cwd, params.runId);
 			if (!s) {
 				return { content: [{ type: "text", text: `No swarm run "${params.runId}".` }], details: {}, isError: true };
 			}
-			return { content: [{ type: "text", text: finalReport(s, [], runDir(ctx.cwd, s.runId), "", paramsToRequest({ goal: s.goal })) }], details: toDetails(s) };
+			return { content: [{ type: "text", text: finalReport(s, [], runDir(ctx.cwd, s.runId)) }], details: toDetails(s) };
 		},
 	});
 
@@ -774,13 +1193,14 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 			keepWorktrees: Type.Optional(Type.Boolean({ description: "Keep worktrees after merge. Default: false" })),
 		}),
 		async execute(_id, params, _signal, onUpdate, ctx) {
+			if (!swarmModeEnabled) return disabledResult();
 			const s = await loadState(ctx.cwd, params.runId);
 			if (!s) {
 				return { content: [{ type: "text", text: `No swarm run "${params.runId}".` }], details: {}, isError: true };
 			}
 			// Re-check diffs so merge reflects current worktree contents.
 			for (const t of s.tasks) {
-				if ((t.status === "completed" || t.status === "merge-conflict") && t.worktree) {
+				if (t.role !== "review" && (t.status === "completed" || t.status === "merge-conflict") && t.worktree) {
 					const diff = await worktreeDiff(pi.exec, t.worktree).catch(() => null);
 					t.filesChanged = diff?.files ?? [];
 					if (t.status === "merge-conflict") t.status = "completed";
@@ -791,8 +1211,10 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 				onEvent: (msg) => onUpdate?.({ content: [{ type: "text", text: msg }], details: toDetails(s) }),
 			});
 			s.mergeReport = outcome.report;
-			const failed = s.tasks.filter((t) => t.status === "failed" || t.status === "merge-conflict");
-			s.status = failed.length === 0 ? "done" : s.tasks.some((t) => t.status === "merged") ? "partial" : "failed";
+			const failed = s.tasks.filter((t) => FAILED_STATUSES.has(t.status) || t.status === "skipped");
+			const done = s.tasks.filter((t) => isDoneStatus(t.status));
+			s.status = failed.length === 0 ? "done" : done.length > 0 ? "partial" : "failed";
+			s.finishedAt = Date.now();
 			await saveState(ctx.cwd, s);
 			return {
 				content: [{ type: "text", text: `Swarm ${s.runId} merge: ${s.status}\n${outcome.report}` }],
@@ -810,6 +1232,7 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 			runId: Type.String({ description: "Run id or 'all'" }),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
+			if (!swarmModeEnabled) return disabledResult();
 			const ids =
 				params.runId === "all" ? (await listRuns(ctx.cwd)).map((r) => r.runId) : [params.runId];
 			const removed: string[] = [];
@@ -835,8 +1258,12 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 
 	// -- slash commands --------------------------------------------------------
 	pi.registerCommand("swarm", {
-		description: "Fan out a goal to parallel subagents in git worktrees. Interactive wizard: /swarm <goal>, then pick models and options.",
+		description: "Fan out a goal to parallel subagents in git worktrees. Requires /swarm-mode on. Interactive wizard: /swarm <goal>.",
 		handler: async (args, ctx) => {
+			if (!swarmModeEnabled) {
+				ctx.ui.notify("Swarm mode is off. Run /swarm-mode on first.", "warning");
+				return;
+			}
 			const goal = args.trim();
 			if (!goal) {
 				ctx.ui.notify("Usage: /swarm <goal> — models and options are picked interactively.", "warning");
@@ -851,7 +1278,16 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 				ctx.ui.notify("Swarm cancelled.", "info");
 				return;
 			}
-			const workerCount = await ctx.ui.select("Max parallel workers", ["4 (recommended)", "2", "1 (sequential)", "6", "8"]);
+			const workerCount = await ctx.ui.select("Max parallel workers", [
+				"8 (recommended)",
+				"4",
+				"12",
+				"16",
+				"24",
+				"32",
+				"50",
+				"1 (sequential)",
+			]);
 			if (workerCount === undefined) {
 				ctx.ui.notify("Swarm cancelled.", "info");
 				return;
@@ -874,6 +1310,19 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 				);
 				if (!ok) return;
 			}
+			const maxTasks = Math.min(MAX_TASKS, Math.max(12, maxWorkers));
+			const summary = [
+				`Goal: ${goal}`,
+				`Workers: ${maxWorkers}${maxWorkers === 1 ? " (sequential)" : ""} · up to ${maxTasks} tasks`,
+				`Models: ${picked.workerModel ?? "session default"} / planner ${picked.plannerModel ?? "session default"}`,
+				`Legs: planner picks implement, test, and review tasks`,
+				`Verify: ${verifyInput.trim() || "none"} · Reviewer pass: ${review ? "yes" : "no"}`,
+			].join("\n");
+			const start = await ctx.ui.confirm("Start swarm?", summary);
+			if (!start) {
+				ctx.ui.notify("Swarm cancelled.", "info");
+				return;
+			}
 			ctx.ui.notify(`Swarm starting: ${goal.slice(0, 120)}`, "info");
 			const dctx = driverCtxFromCommand(ctx);
 			const progress = createSwarmProgressUI(ctx, goal);
@@ -886,6 +1335,7 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 					{
 						goal,
 						maxWorkers,
+						maxTasks,
 						sequential: maxWorkers === 1,
 						useWorktrees: true,
 						verify: verifyInput.trim() || undefined,
@@ -909,6 +1359,10 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 	pi.registerCommand("swarm-status", {
 		description: "Show swarm runs. /swarm-status [runId]",
 		handler: async (args, ctx) => {
+			if (!swarmModeEnabled) {
+				ctx.ui.notify("Swarm mode is off. Run /swarm-mode on first.", "warning");
+				return;
+			}
 			const runId = args.trim();
 			if (!runId) {
 				const runs = await listRuns(ctx.cwd);
@@ -916,26 +1370,21 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 					ctx.ui.notify("No swarm runs yet.", "info");
 					return;
 				}
-				const lines: string[] = [];
-				for (const r of runs.slice(0, 10)) {
-					const s = await loadState(ctx.cwd, r.runId);
-					lines.push(
-						s
-							? `${s.runId}: ${s.status} — ${s.tasks.filter((t) => t.status === "merged").length}/${s.tasks.length} merged — ${s.goal.slice(0, 70)}`
-							: `${r.runId}: (unreadable)`,
-					);
-				}
-				ctx.ui.notify(lines.join("\n"), "info");
+				ctx.ui.notify(await formatRunList(ctx.cwd, runs), "info");
 				return;
 			}
 			const s = await loadState(ctx.cwd, runId);
-			ctx.ui.notify(s ? finalReport(s, [], runDir(ctx.cwd, s.runId), "", paramsToRequest({ goal: s.goal })) : `No swarm run "${runId}".`, s ? "info" : "warning");
+			ctx.ui.notify(s ? finalReport(s, [], runDir(ctx.cwd, s.runId)) : `No swarm run "${runId}".`, s ? "info" : "warning");
 		},
 	});
 
 	pi.registerCommand("swarm-merge", {
 		description: "Retry merging a swarm run's worktrees. /swarm-merge <runId>",
 		handler: async (args, ctx) => {
+			if (!swarmModeEnabled) {
+				ctx.ui.notify("Swarm mode is off. Run /swarm-mode on first.", "warning");
+				return;
+			}
 			const runId = args.trim();
 			if (!runId) {
 				ctx.ui.notify("Usage: /swarm-merge <runId>", "warning");
@@ -947,7 +1396,7 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 				return;
 			}
 			for (const t of s.tasks) {
-				if ((t.status === "completed" || t.status === "merge-conflict") && t.worktree) {
+				if (t.role !== "review" && (t.status === "completed" || t.status === "merge-conflict") && t.worktree) {
 					const diff = await worktreeDiff(pi.exec, t.worktree).catch(() => null);
 					t.filesChanged = diff?.files ?? [];
 					if (t.status === "merge-conflict") t.status = "completed";
@@ -955,8 +1404,10 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 			}
 			const outcome = await mergeTasks(pi.exec, ctx.cwd, s.tasks, { keepWorktrees: false });
 			s.mergeReport = outcome.report;
-			const failed = s.tasks.filter((t) => t.status === "failed" || t.status === "merge-conflict");
-			s.status = failed.length === 0 ? "done" : s.tasks.some((t) => t.status === "merged") ? "partial" : "failed";
+			const failed = s.tasks.filter((t) => FAILED_STATUSES.has(t.status) || t.status === "skipped");
+			const done = s.tasks.filter((t) => isDoneStatus(t.status));
+			s.status = failed.length === 0 ? "done" : done.length > 0 ? "partial" : "failed";
+			s.finishedAt = Date.now();
 			await saveState(ctx.cwd, s);
 			ctx.ui.notify(`Swarm ${runId} merge: ${s.status}\n${outcome.report}`.slice(0, 3000), s.status === "failed" ? "error" : "info");
 		},
@@ -965,6 +1416,10 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 	pi.registerCommand("swarm-cleanup", {
 		description: "Remove swarm worktrees. /swarm-cleanup <runId|all>",
 		handler: async (args, ctx) => {
+			if (!swarmModeEnabled) {
+				ctx.ui.notify("Swarm mode is off. Run /swarm-mode on first.", "warning");
+				return;
+			}
 			const target = args.trim();
 			if (!target) {
 				ctx.ui.notify("Usage: /swarm-cleanup <runId|all>", "warning");

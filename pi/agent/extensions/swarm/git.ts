@@ -105,14 +105,23 @@ export async function worktreeDiff(
 	exec: Exec,
 	worktree: string,
 ): Promise<{ files: string[]; stat: string; patchBytes: number; patchPath: string }> {
-	await exec("git", ["add", "-A"], { cwd: worktree, timeout: 60_000 });
-	const names = await exec("git", ["diff", "--cached", "--name-only", "-z"], { cwd: worktree, timeout: 60_000 });
+	await exec("git", ["add", "-A", "--", ".", ":(exclude)SCRATCHPAD.md"], { cwd: worktree, timeout: 60_000 });
+	const names = await exec("git", ["diff", "--cached", "--name-only", "-z", "--", ".", ":(exclude)SCRATCHPAD.md"], {
+		cwd: worktree,
+		timeout: 60_000,
+	});
 	const files =
 		names.code === 0
 			? names.stdout.split("\0").map((f) => f.trim()).filter(Boolean)
 			: [];
-	const stat = await exec("git", ["diff", "--cached", "--stat"], { cwd: worktree, timeout: 60_000 });
-	const patch = await exec("git", ["diff", "--cached", "--binary"], { cwd: worktree, timeout: 120_000 });
+	const stat = await exec("git", ["diff", "--cached", "--stat", "--", ".", ":(exclude)SCRATCHPAD.md"], {
+		cwd: worktree,
+		timeout: 60_000,
+	});
+	const patch = await exec("git", ["diff", "--cached", "--binary", "--", ".", ":(exclude)SCRATCHPAD.md"], {
+		cwd: worktree,
+		timeout: 120_000,
+	});
 	const patchPath = `${worktree}.patch`;
 	if (patch.code === 0 && patch.stdout) {
 		const { writeFile } = await import("node:fs/promises");
@@ -126,6 +135,100 @@ export async function worktreeDiff(
 	};
 }
 
+/**
+ * Bring a dependent task's worktree up to date with its dependencies' changes.
+ * The patches are committed as a synthetic baseline so the task's eventual diff
+ * (and merge) contains only its own edits, not the dependencies' again.
+ */
+export async function applyDependencyBaseline(
+	exec: Exec,
+	worktree: string,
+	deps: SwarmTask[],
+	onEvent?: (msg: string) => void,
+): Promise<string[]> {
+	const { writeFile, unlink } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const applied: string[] = [];
+
+	for (const dep of deps) {
+		if (!dep.worktree) continue;
+		const staged = await exec("git", ["add", "-A", "--", ".", ":(exclude)SCRATCHPAD.md"], {
+			cwd: dep.worktree,
+			timeout: 60_000,
+		});
+		if (staged.code !== 0) {
+			throw new Error(`could not stage dependency ${dep.id}: ${(staged.stderr || staged.stdout).slice(0, 300)}`);
+		}
+		const diff = await exec(
+			"git",
+			["diff", "--cached", "--binary", "--", ".", ":(exclude)SCRATCHPAD.md"],
+			{ cwd: dep.worktree, timeout: 120_000 },
+		);
+		if (diff.code !== 0) {
+			throw new Error(`could not diff dependency ${dep.id}: ${(diff.stderr || diff.stdout).slice(0, 300)}`);
+		}
+		if (!diff.stdout.trim()) {
+			onEvent?.(`${dep.id}: no changes to carry forward`);
+			continue;
+		}
+		const tmp = join(
+			tmpdir(),
+			`swarm-dep-${dep.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.patch`,
+		);
+		try {
+			await writeFile(tmp, diff.stdout, "utf8");
+			const check = await exec("git", ["apply", "--check", tmp], { cwd: worktree, timeout: 60_000 });
+			if (check.code !== 0) {
+				throw new Error(
+					`dependency ${dep.id} changes conflict with ${worktree}: ${(check.stderr || check.stdout).slice(0, 400)}`,
+				);
+			}
+			const apply = await exec("git", ["apply", tmp], { cwd: worktree, timeout: 120_000 });
+			if (apply.code !== 0) {
+				throw new Error(
+					`could not apply dependency ${dep.id} to ${worktree}: ${(apply.stderr || apply.stdout).slice(0, 400)}`,
+				);
+			}
+			applied.push(dep.id);
+		} finally {
+			await unlink(tmp).catch(() => {});
+		}
+	}
+
+	if (applied.length > 0) {
+		const add = await exec("git", ["add", "-A", "--", ".", ":(exclude)SCRATCHPAD.md"], {
+			cwd: worktree,
+			timeout: 60_000,
+		});
+		if (add.code !== 0) {
+			throw new Error(`could not stage dependency baseline: ${(add.stderr || add.stdout).slice(0, 300)}`);
+		}
+		const commit = await exec(
+			"git",
+			[
+				"-c",
+				"user.name=swarm",
+				"-c",
+				"user.email=swarm@localhost",
+				"-c",
+				"commit.gpgsign=false",
+				"commit",
+				"--no-verify",
+				"-m",
+				`swarm: dependency baseline (${applied.join(", ")})`,
+			],
+			{ cwd: worktree, timeout: 60_000 },
+		);
+		if (commit.code !== 0) {
+			throw new Error(`could not create dependency baseline: ${(commit.stderr || commit.stdout).slice(0, 400)}`);
+		}
+		onEvent?.(`dependency baseline committed from ${applied.join(", ")}`);
+	}
+
+	return applied;
+}
+
 /** Apply a worktree's staged diff onto the main checkout. Returns null on success or an error string. */
 export async function applyWorktreePatch(
 	exec: Exec,
@@ -134,7 +237,10 @@ export async function applyWorktreePatch(
 	taskId: string,
 ): Promise<string | null> {
 	// Re-derive the patch straight from the worktree so merge never uses a stale file.
-	const patch = await exec("git", ["diff", "--cached", "--binary"], { cwd: worktree, timeout: 120_000 });
+	const patch = await exec("git", ["diff", "--cached", "--binary", "--", ".", ":(exclude)SCRATCHPAD.md"], {
+		cwd: worktree,
+		timeout: 120_000,
+	});
 	if (patch.code !== 0) return `could not produce diff for ${taskId}: ${(patch.stderr || patch.stdout).slice(0, 300)}`;
 	if (!patch.stdout.trim()) return null; // Nothing changed: trivially merged.
 	// pi.exec has no stdin; write the patch through a temp file and apply from there.

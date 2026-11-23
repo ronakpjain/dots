@@ -1,17 +1,48 @@
 # Swarm mode
 
-Parallel-agent orchestration for Pi: split a goal into tasks, fan out to
-isolated `pi` subagents (one git worktree each), verify, and merge back.
+Explicit-opt-in parallel-agent orchestration for Pi: split a goal into tasks,
+fan out to up to 50 isolated `pi` subagents (one git worktree each), verify, and
+merge back. Swarm tools stay hidden and swarm commands stay gated until
+you enable the mode.
+
+```
+/swarm-mode on     # enable for this session
+pi --swarm         # or start with swarm mode already on
+```
 
 ## Entry points
 
 | What | How |
 |---|---|
-| Model-driven | `swarm` tool (`goal`, optional `tasks`, `maxWorkers`, `verify`, `review`, `dryRun`, …) |
-| Interactive | `/swarm <goal>` — wizard prompts for worker model, planner model, worker count, verification, and review; live phase/elapsed/task status is shown above the editor while it runs |
+| Enable | `/swarm-mode [on\|off]`, or start with `pi --swarm` |
+| Model-driven | `swarm` tool (`goal`, optional `tasks`, `maxWorkers`, `maxTasks`, `verify`, `review`, `dryRun`, …) |
+| Interactive | `/swarm <goal>` — wizard prompts for worker model, planner model, worker count, verification, review, and a final plan summary; live phase/elapsed/task status is shown above the editor while it runs |
 | Inspect | `swarm_status` tool / `/swarm-status [runId]` |
 | Retry merge | `swarm_merge` tool / `/swarm-merge <runId>` |
 | Clean up | `swarm_cleanup` tool / `/swarm-cleanup <runId\|all>` |
+
+## Legs (implement / test / review)
+
+Every task has a role:
+
+- **implement** — writes production code (the default).
+- **test** — writes or repairs tests. It depends on the implement task(s) it
+  covers and receives their changes before it starts. It owns test files only.
+- **review** — read-only audit. It depends on the task(s) it reviews, inspects
+  the baseline commit, and returns findings instead of a diff. Nothing is merged.
+
+The planner decides the mix. Test/review legs are skipped automatically when a
+dependency fails. Dependency changes are committed into the dependent worktree
+as a synthetic baseline, so each task's merge contains only its own edits.
+
+## Scale
+
+- Up to **50 tasks** and **50 parallel workers** (`maxTasks`, `maxWorkers`).
+- The `/swarm` wizard offers 8/4/12/16/24/32/50 workers and derives the task
+  budget from that choice. Increase `maxTasks` only when the goal genuinely
+  splits that far; do not pad a 3-file change into 50 agents.
+- Progress collapses large runs to live/failed tasks plus counts; expanded tool
+  results group tasks by wave.
 
 ## Model selection
 
@@ -29,14 +60,16 @@ isolated `pi` subagents (one git worktree each), verify, and merge back.
 ## How it works
 
 ```
-goal → decompose (LLM planner → JSON task graph)
+goal → decompose (LLM planner → role-aware JSON task graph)
      → ownership check (flag overlapping files)
      → waves (topological sort; parallel within a wave)
      → worktree per task (swarm/<runId>/<task>, branched from HEAD)
-     → worker per task (isolated `pi --mode json` process, briefing + budget)
-     → verify per worktree (+ one fixer retry on failure)
-     → merge in wave order (git apply --check first; conflicts kept, never clobbered)
-     → optional read-only reviewer pass over the merged diff
+     → dependency closure applied as a synthetic baseline commit
+     → worker per task (isolated `pi --mode json` process, role prompt + briefing + budget)
+     → verify per worktree (+ one fixer retry on failure; never for reviews)
+     → merge implement/test diffs in wave order (git apply --check first; conflicts kept, never clobbered)
+     → capture review findings (read-only, no merge)
+     → optional extra reviewer pass over the merged diff
 ```
 
 ## Context management (why the main thread stays lean)
@@ -49,8 +82,8 @@ goal → decompose (LLM planner → JSON task graph)
   of completed dependencies, never transcripts.
 - **Digests back**: the `swarm` tool returns per-task summaries + merge report.
   Full transcripts live in `.pi/swarm/<runId>/logs/` and are referenced by path.
-- **Output contract**: workers must finish with `## Completed / ## Files Changed /
-  ## Notes`, which is what the digest parser reads.
+- **Output contract**: implement/test workers finish with `## Completed / ## Files Changed / ## Notes`;
+  reviewers finish with `## Completed / ## Findings / ## Verdict`. The digest parser reads these.
 
 ## Layout of a run (`.pi/swarm/<runId>/`)
 
@@ -66,7 +99,11 @@ goal → decompose (LLM planner → JSON task graph)
   with `git diff --stat` — never to claim blocked work as done.
 - Give the planner a crisp goal with file hints; decomposition quality decides everything.
 - Prefer `verify` (e.g. `npm test`, `go test ./...`) — the fixer retry only works with a signal.
-- `dryRun` (tool param) first for big goals: check the wave plan and ownership overlaps.
+- Let the planner add test/review legs for risky changes. Test legs start from their
+  implementers' code, and review legs are read-only and never merged.
+- 50 agents is for genuinely wide work (many files/modules). For a normal feature,
+  4-12 is faster and cheaper.
+- `dryRun` (tool param) first for big goals: check the wave plan, roles, and ownership overlaps.
 - One worker at a time ("1 (sequential)" in the wizard) when tasks share murky boundaries and you value safety over speed.
 - Merge conflicts are workspaces, not errors: open the kept worktree, resolve, `git add`,
   then `/swarm-cleanup <runId>`.

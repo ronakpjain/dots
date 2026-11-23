@@ -1,13 +1,22 @@
 /** Shared swarm-mode types and limits. */
 
 export const SWARM_DIR_NAME = "swarm";
-export const MAX_WORKERS = 8;
-export const MAX_TASKS = 12;
-export const DEFAULT_WORKERS = 4;
+export const MAX_WORKERS = 50;
+export const MAX_TASKS = 50;
+export const DEFAULT_WORKERS = 8;
 export const DEFAULT_TIMEOUT_MINUTES = 15;
 export const MAX_TIMEOUT_MINUTES = 60;
 export const DEFAULT_TASK_BUDGET_CHARS = 12_000;
 export const VERIFY_TIMEOUT_MS = 5 * 60 * 1000;
+
+export type SwarmRole = "implement" | "test" | "review";
+
+export interface SwarmUsage {
+	input: number;
+	output: number;
+	cost: number;
+	turns: number;
+}
 
 export type SwarmTaskStatus =
 	| "pending"
@@ -18,11 +27,13 @@ export type SwarmTaskStatus =
 	| "completed"
 	| "merged"
 	| "merge-conflict"
+	| "reviewed"
 	| "skipped";
 
 export interface SwarmTaskInput {
 	title: string;
 	detail: string;
+	role?: SwarmRole;
 	files?: string[];
 	dependsOn?: string[];
 	acceptance?: string;
@@ -30,15 +41,17 @@ export interface SwarmTaskInput {
 
 export interface SwarmTask extends SwarmTaskInput {
 	id: string;
+	role: SwarmRole;
 	status: SwarmTaskStatus;
 	wave: number;
 	worktree?: string;
 	branch?: string;
 	summary?: string;
+	report?: string;
 	filesChanged?: string[];
 	verifyOutput?: string;
 	retried?: boolean;
-	usage?: { input: number; output: number; cost: number; turns: number };
+	usage?: SwarmUsage;
 	error?: string;
 }
 
@@ -47,30 +60,47 @@ export interface SwarmRunState {
 	goal: string;
 	status: "planning" | "running" | "merging" | "done" | "failed" | "partial";
 	createdAt: number;
+	finishedAt?: number;
 	cwd: string;
 	gitRoot?: string;
 	baseBranch?: string;
 	baseCommit?: string;
 	worktreesUsed: boolean;
 	verify?: string;
+	workerModel?: string;
+	plannerModel?: string;
+	maxWorkers?: number;
 	tasks: SwarmTask[];
 	mergeReport?: string;
+	usage?: SwarmUsage;
+	review?: string;
 }
 
 export interface SwarmDetails {
 	runId: string;
+	goal: string;
 	status: string;
 	tasks: Array<{
 		id: string;
+		role: SwarmRole;
 		title: string;
 		status: SwarmTaskStatus;
 		wave: number;
 		summary?: string;
+		report?: string;
 		filesChanged?: string[];
 		error?: string;
+		usage?: SwarmUsage;
 	}>;
 	mergeReport?: string;
 	runDir?: string;
+	durationMs?: number;
+	usage?: SwarmUsage;
+	verify?: string;
+	workerModel?: string;
+	plannerModel?: string;
+	maxWorkers?: number;
+	review?: string;
 	isError?: boolean;
 }
 
@@ -137,9 +167,10 @@ export function groupWaves(tasks: SwarmTask[]): SwarmTask[][] {
 export function normalizeTasks(inputs: SwarmTaskInput[]): SwarmTask[] {
 	return inputs.map((input, i) => ({
 		id: `t${i + 1}`,
+		role: input.role === "test" || input.role === "review" ? input.role : "implement",
 		title: input.title?.trim() || `Task ${i + 1}`,
 		detail: input.detail?.trim() || input.title?.trim() || `Task ${i + 1}`,
-		files: (input.files ?? []).map((f) => f.trim()).filter(Boolean),
+		files: input.role === "review" ? [] : (input.files ?? []).map((f) => f.trim()).filter(Boolean),
 		dependsOn: (input.dependsOn ?? []).map((d) => d.trim()).filter(Boolean),
 		acceptance: input.acceptance?.trim() || undefined,
 		status: "planned" as SwarmTaskStatus,

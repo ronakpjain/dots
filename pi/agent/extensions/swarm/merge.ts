@@ -10,6 +10,7 @@ export interface MergeOutcome {
 	merged: string[];
 	conflicted: Array<{ id: string; reason: string }>;
 	empty: string[];
+	reviewed: string[];
 	report: string;
 }
 
@@ -46,9 +47,23 @@ export async function mergeTasks(
 	const merged: string[] = [];
 	const conflicted: Array<{ id: string; reason: string }> = [];
 	const empty: string[] = [];
+	const reviewed: string[] = [];
 
 	const { unlink } = await import("node:fs/promises");
 	for (const task of ordered) {
+		// Review legs are read-only deliverables: capture their status, never
+		// merge their (empty) diff, and clean up the worktree.
+		if (task.role === "review") {
+			if (task.status === "completed") {
+				task.status = "reviewed";
+				reviewed.push(task.id);
+				opts.onEvent?.(`${task.id}: review captured`);
+			}
+			if (!opts.keepWorktrees && task.worktree) {
+				await removeWorktree(exec, mainCwd, task.worktree, task.branch);
+			}
+			continue;
+		}
 		if (task.status !== "completed" || !task.worktree) continue;
 		const diff = await worktreeDiff(exec, task.worktree).catch(() => null);
 		task.filesChanged = diff?.files ?? [];
@@ -81,9 +96,10 @@ export async function mergeTasks(
 	const lines = [
 		`merged: ${merged.length ? merged.join(", ") : "none"}`,
 		`empty (no changes): ${empty.length ? empty.join(", ") : "none"}`,
+		reviewed.length ? `reviewed: ${reviewed.join(", ")}` : "",
 		conflicted.length > 0
 			? `conflicts (worktrees kept):\n${conflicted.map((c) => `- ${c.id}: ${c.reason}`).join("\n")}`
 			: `conflicts: none`,
-	];
-	return { merged, conflicted, empty, report: lines.join("\n") };
+	].filter(Boolean);
+	return { merged, conflicted, empty, reviewed, report: lines.join("\n") };
 }

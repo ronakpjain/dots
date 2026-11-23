@@ -9,7 +9,7 @@ export interface ModelRegistryLike {
 		model: unknown,
 		input: { systemPrompt?: string; messages: Array<{ role: "user"; content: unknown[]; timestamp: number }> },
 		opts?: Record<string, unknown>,
-	): Promise<{ content: Array<{ type: string; text?: string }>; stopReason?: string }>;
+	): Promise<{ content: Array<{ type: string; text?: string }>; stopReason?: string; errorMessage?: string }>;
 	find(provider: string, id: string): unknown;
 	hasConfiguredAuth?(model: unknown): boolean;
 }
@@ -20,18 +20,32 @@ export interface DecomposeCtx {
 	signal?: AbortSignal | undefined;
 }
 
-const SYSTEM = `You are the orchestrator for a parallel coding swarm. Decompose the user's goal into a small set of implementable tasks that can run concurrently in isolated git worktrees.
+const SYSTEM = `You are the orchestrator for a parallel coding swarm. Decompose the user's goal into implementable tasks that can run concurrently in isolated git worktrees.
+
+Roles (assign every task one):
+- "implement": writes production code. This is the default.
+- "test": writes or repairs tests and runs them. Must dependsOn the implement task(s) it covers. Owns only test files.
+- "review": read-only audit. Must dependsOn the task(s) it reviews. files must be []; it reports findings instead of editing.
 
 Rules:
-- Produce 3-8 tasks. Fewer, bigger tasks beat many tiny ones (each task pays a full agent startup cost).
+- Produce 3-8 tasks normally; produce more only when the goal genuinely splits that far and the task budget allows it. Fewer, bigger tasks beat many tiny ones (each task pays a full agent startup cost).
 - Every task must be independently implementable from its detail text alone: include exact file paths, function/type names, and what "done" looks like.
-- Assign disjoint file ownership: no two parallel tasks may edit the same file. List owned files per task. Shared read-only context is fine.
-- Use dependsOn ONLY for genuine ordering (e.g. "wire up X" needs "create X"). Prefer dependsOn: [] so waves stay wide.
+- Assign disjoint file ownership: no two parallel tasks may edit the same file. List owned files per task. Shared read-only context is fine. Review tasks own no files.
+- Use dependsOn ONLY for genuine ordering (e.g. "wire up X" needs "create X"; test/review legs need the implementation they cover). Prefer dependsOn: [] so waves stay wide.
+- Add test legs for behavior that needs verification; add review legs for risky or user-facing changes. Do not add a review leg for a single trivial edit.
 - Keep each detail under ~1200 chars and each acceptance under ~300 chars.
-- If the goal is really one atomic change, return a single task.
+- If the goal is really one atomic change, return a single implement task.
 
 Respond with ONLY a JSON object, no prose, no fences:
-{"tasks":[{"title":"...","detail":"...","files":["path/to/file.ts"],"dependsOn":[],"acceptance":"..."}]}`;
+{"tasks":[{"title":"...","detail":"...","role":"implement|test|review","files":["path/to/file.ts"],"dependsOn":[],"acceptance":"..."}]}`;
+
+function systemPrompt(maxTasks: number): string {
+	const budget =
+		maxTasks > 12
+			? `Task budget: up to ${maxTasks} tasks. Scale to the goal — never pad with filler tasks.`
+			: `Task budget: up to ${maxTasks} tasks (3-8 is typical).`;
+	return `${SYSTEM}\n\n${budget}`;
+}
 
 function extractJson(text: string): unknown {
 	const start = text.indexOf("{");
@@ -71,10 +85,12 @@ function sanitizeTasks(raw: unknown): SwarmTaskInput[] {
 		const str = (v: unknown) => (typeof v === "string" ? v : "");
 		const strList = (v: unknown) =>
 			Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 20) : [];
+		const role = o.role === "test" || o.role === "review" ? o.role : "implement";
 		return {
 			title: str(o.title).slice(0, 160) || `Task ${i + 1}`,
 			detail: str(o.detail).slice(0, 2000) || str(o.title).slice(0, 2000) || `Task ${i + 1}`,
-			files: strList(o.files),
+			role,
+			files: role === "review" ? [] : strList(o.files),
 			dependsOn: strList(o.dependsOn ?? o.after ?? []),
 			acceptance: str(o.acceptance).slice(0, 400) || undefined,
 		};
@@ -90,15 +106,16 @@ export async function decomposeGoal(
 	goal: string,
 	repoContext: string,
 	plannerModel?: unknown,
+	maxTasks = 12,
 ): Promise<{ tasks: SwarmTaskInput[]; fallback: boolean; rawReply?: string }> {
 	const model = plannerModel ?? ctx.model;
-	if (!model) return { tasks: [{ title: goal.slice(0, 120), detail: goal }], fallback: true };
+	if (!model) return { tasks: [{ title: goal.slice(0, 120), detail: goal, role: "implement" }], fallback: true };
 
 	try {
 		const response = await ctx.modelRegistry.complete(
 			model,
 			{
-				systemPrompt: SYSTEM,
+				systemPrompt: systemPrompt(maxTasks),
 				messages: [
 					{
 						role: "user" as const,
@@ -109,15 +126,18 @@ export async function decomposeGoal(
 			},
 			{ signal: ctx.signal, cacheRetention: "none", sessionId: uuidv7() },
 		);
+		if (response.stopReason === "error") {
+			throw new Error(response.errorMessage ?? "planner model returned an error");
+		}
 		const text = response.content
 			.filter((c): c is { type: "text"; text: string } => c.type === "text")
 			.map((c) => c.text ?? "")
 			.join("\n");
-		const tasks = sanitizeTasks(extractJson(text));
+		const tasks = sanitizeTasks(extractJson(text)).slice(0, maxTasks);
 		return { tasks, fallback: false, rawReply: text.slice(0, 4000) };
 	} catch (err) {
 		return {
-			tasks: [{ title: goal.slice(0, 120), detail: goal }],
+			tasks: [{ title: goal.slice(0, 120), detail: goal, role: "implement" }],
 			fallback: true,
 			rawReply: `decomposition failed (${String(err).slice(0, 200)}); running goal as a single task`,
 		};

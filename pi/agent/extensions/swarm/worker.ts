@@ -64,6 +64,7 @@ export async function runWorker(opts: WorkerOpts): Promise<WorkerResult> {
 	const usage = { input: 0, output: 0, cost: 0, turns: 0 };
 	let model: string | undefined;
 	let errorMessage: string | undefined;
+	let finalStopReason: string | undefined;
 
 	const logStream = fs.createWriteStream(opts.logPath, { flags: "w" });
 	const log = (line: string) => {
@@ -167,6 +168,7 @@ export async function runWorker(opts: WorkerOpts): Promise<WorkerResult> {
 							usage.cost += msg.usage.cost.total;
 							if (!model) model = msg.model;
 							if (msg.stopReason === "error") errorMessage = msg.errorMessage;
+						finalStopReason = msg.stopReason;
 							// Lightweight progress: tool names only, never file contents.
 							for (const part of msg.content) {
 								if (part.type === "toolCall") opts.onProgress?.(`worker ${opts.taskId}: ${part.name}`);
@@ -225,6 +227,9 @@ export async function runWorker(opts: WorkerOpts): Promise<WorkerResult> {
 				} else if (outcome.signal) {
 					result.status = "failed";
 					errorMessage = errorMessage ?? `terminated by ${outcome.signal}`;
+				} else if (finalStopReason === "error") {
+					result.status = "failed";
+					errorMessage = errorMessage ?? "worker model returned an error";
 				} else if (outcome.code !== 0) {
 					result.status = "failed";
 					errorMessage =
