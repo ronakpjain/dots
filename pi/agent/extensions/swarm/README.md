@@ -8,21 +8,23 @@ isolated `pi` subagents (one git worktree each), verify, and merge back.
 | What | How |
 |---|---|
 | Model-driven | `swarm` tool (`goal`, optional `tasks`, `maxWorkers`, `verify`, `review`, `dryRun`, …) |
-| Interactive | `/swarm [--workers N] [--model P/M] [--planner-model P/M] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>` |
+| Interactive | `/swarm <goal>` — wizard prompts for worker model, planner model, worker count, verification, and review |
 | Inspect | `swarm_status` tool / `/swarm-status [runId]` |
 | Retry merge | `swarm_merge` tool / `/swarm-merge <runId>` |
 | Clean up | `swarm_cleanup` tool / `/swarm-cleanup <runId\|all>` |
 
 ## Model selection
 
-- `workerModel` (`--model`): model for worker subagents, as `provider/id`
+- `workerModel`: model for worker subagents, as `provider/id`
   (e.g. `openai/gpt-6-luna`). Default: inherit the current session model.
   Cheap + fast models suit mechanical tasks; stronger models suit design-heavy ones.
-- `plannerModel` (`--planner-model`): model for the decomposition call.
+- `plannerModel`: model for the decomposition call.
   Default: current session model. A strong planner with cheap workers is
   often the best cost/quality trade.
 - Unknown models and missing API keys fail fast before anything spawns —
   never as N identical worker failures.
+- The `/swarm` command has no flags: it asks for both models (plus worker
+  count, verification, and review) through an interactive picker.
 
 ## How it works
 
@@ -64,8 +66,8 @@ goal → decompose (LLM planner → JSON task graph)
   with `git diff --stat` — never to claim blocked work as done.
 - Give the planner a crisp goal with file hints; decomposition quality decides everything.
 - Prefer `verify` (e.g. `npm test`, `go test ./...`) — the fixer retry only works with a signal.
-- `--dry-run` first for big goals: check the wave plan and ownership overlaps.
-- `--sequential` when tasks share murky boundaries and you value safety over speed.
+- `dryRun` (tool param) first for big goals: check the wave plan and ownership overlaps.
+- One worker at a time ("1 (sequential)" in the wizard) when tasks share murky boundaries and you value safety over speed.
 - Merge conflicts are workspaces, not errors: open the kept worktree, resolve, `git add`,
   then `/swarm-cleanup <runId>`.
 
