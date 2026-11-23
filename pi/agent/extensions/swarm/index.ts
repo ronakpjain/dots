@@ -741,44 +741,62 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 
 	// -- slash commands --------------------------------------------------------
 	pi.registerCommand("swarm", {
-		description: "Fan out a goal to parallel subagents (git worktrees). /swarm [--workers N] [--model P/M] [--planner-model P/M] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>",
+		description: "Fan out a goal to parallel subagents in git worktrees. Interactive wizard: /swarm <goal>, then pick models and options.",
 		handler: async (args, ctx) => {
-			const { flags, rest } = parseSwarmArgs(args);
-			if (!rest.trim()) {
-				ctx.ui.notify("Usage: /swarm [--workers N] [--model P/M] [--planner-model P/M] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>", "warning");
+			const goal = args.trim();
+			if (!goal) {
+				ctx.ui.notify("Usage: /swarm <goal> — models and options are picked interactively.", "warning");
 				return;
 			}
-			if (!ctx.model && !flags.plannerModel) {
-				ctx.ui.notify("No model selected — cannot plan the swarm (or pass --planner-model provider/id).", "error");
+			if (!ctx.hasUI) {
+				ctx.ui.notify("Swarm setup is interactive — ask the model to use the swarm tool instead.", "warning");
 				return;
 			}
-			if (flags.worktrees && ctx.hasUI) {
-				const git = await detectGit(pi.exec, ctx.cwd);
-				if (git.isRepo && git.dirty) {
-					const ok = await ctx.ui.confirm(
-						"Dirty working tree",
-						`Branch ${git.branch} has uncommitted changes. Swarm worktrees will branch from HEAD without them. Continue?`,
-					);
-					if (!ok) return;
-				}
+			const picked = await pickSwarmModels(ctx, {});
+			if (!picked) {
+				ctx.ui.notify("Swarm cancelled.", "info");
+				return;
 			}
-			ctx.ui.notify(`Swarm starting: ${rest.slice(0, 120)}`, "info");
+			const workerCount = await ctx.ui.select("Max parallel workers", ["4 (recommended)", "2", "1 (sequential)", "6", "8"]);
+			if (workerCount === undefined) {
+				ctx.ui.notify("Swarm cancelled.", "info");
+				return;
+			}
+			const maxWorkers = Number.parseInt(workerCount, 10) || DEFAULT_WORKERS;
+			const verifyInput = await ctx.ui.input("Verification command", "e.g. npm test — empty skips verification");
+			if (verifyInput === undefined) {
+				ctx.ui.notify("Swarm cancelled.", "info");
+				return;
+			}
+			const review = await ctx.ui.confirm(
+				"Reviewer pass?",
+				"Spawn a read-only reviewer over the merged diff. Slower, safer.",
+			);
+			const git = await detectGit(pi.exec, ctx.cwd);
+			if (git.isRepo && git.dirty) {
+				const ok = await ctx.ui.confirm(
+					"Dirty working tree",
+					`Branch ${git.branch} has uncommitted changes. Swarm worktrees will branch from HEAD without them. Continue?`,
+				);
+				if (!ok) return;
+			}
+			ctx.ui.notify(`Swarm starting: ${goal.slice(0, 120)}`, "info");
 			const dctx = driverCtxFromCommand(ctx);
 			const { report, state } = await runSwarm(
 				pi,
 				dctx,
 				{
-					goal: rest,
-					maxWorkers: flags.workers,
-					sequential: flags.sequential,
-					useWorktrees: flags.worktrees,
-					verify: flags.verify,
-					review: flags.review,
-					workerModel: flags.model,
-					plannerModel: flags.plannerModel,
-					timeoutMinutes: flags.timeout,
+					goal,
+					maxWorkers,
+					sequential: maxWorkers === 1,
+					useWorktrees: true,
+					verify: verifyInput.trim() || undefined,
+					review,
+					workerModel: picked.workerModel,
+					plannerModel: picked.plannerModel,
+					timeoutMinutes: DEFAULT_TIMEOUT_MINUTES,
 					keepWorktrees: false,
-					dryRun: flags.dryRun,
+					dryRun: false,
 					taskBudgetChars: DEFAULT_TASK_BUDGET_CHARS,
 				},
 				undefined,
@@ -877,41 +895,85 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 }
 
 // ---------------------------------------------------------------------------
-// /swarm flag parsing
+// Interactive model picker (TUI). The /swarm command takes no flags:
+// models (and the remaining options) are always chosen through the wizard.
 // ---------------------------------------------------------------------------
 
-function parseSwarmArgs(args: string): {
-	flags: { workers: number; sequential: boolean; worktrees: boolean; verify?: string; review: boolean; dryRun: boolean; timeout: number; model?: string; plannerModel?: string };
-	rest: string;
-} {
-	const flags = { workers: DEFAULT_WORKERS, sequential: false, worktrees: true, verify: undefined as string | undefined, review: false, dryRun: false, timeout: DEFAULT_TIMEOUT_MINUTES, model: undefined as string | undefined, plannerModel: undefined as string | undefined };
-	const tokens = args.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
-	const rest: string[] = [];
-	const unquote = (s: string) => s.replace(/^["']|["']$/g, "");
-	for (let i = 0; i < tokens.length; i++) {
-		const tok = tokens[i];
-		if (tok === "--sequential") flags.sequential = true;
-		else if (tok === "--no-worktree") flags.worktrees = false;
-		else if (tok === "--review") flags.review = true;
-		else if (tok === "--dry-run") flags.dryRun = true;
-		else if (/^--workers(=|\s|$)/.test(tok)) {
-			const v = tok.includes("=") ? tok.split("=").slice(1).join("=") : unquote(tokens[++i] ?? "");
-			const n = Number.parseInt(v, 10);
-			if (Number.isFinite(n)) flags.workers = Math.max(1, Math.min(n, MAX_WORKERS));
-		} else if (/^--timeout(=|\s|$)/.test(tok)) {
-			const v = tok.includes("=") ? tok.split("=").slice(1).join("=") : unquote(tokens[++i] ?? "");
-			const n = Number.parseInt(v, 10);
-			if (Number.isFinite(n)) flags.timeout = Math.max(1, Math.min(n, MAX_TIMEOUT_MINUTES));
-		} else if (/^--verify(=|\s|$)/.test(tok)) {
-			flags.verify = tok.includes("=") ? tok.split("=").slice(1).join("=") : unquote(tokens[++i] ?? "");
-		} else if (/^--model(=|\s|$)/.test(tok)) {
-			flags.model = tok.includes("=") ? tok.split("=").slice(1).join("=") : unquote(tokens[++i] ?? "");
-		} else if (/^--planner-model(=|\s|$)/.test(tok)) {
-			flags.plannerModel = tok.includes("=") ? tok.split("=").slice(1).join("=") : unquote(tokens[++i] ?? "");
-		} else {
-			rest.push(tok);
+export interface ModelOption {
+	value: string;
+	label: string;
+}
+
+/** Models to offer: session scope when configured, otherwise the full catalogue. */
+export function collectModelOptions(ctx: ExtensionCommandContext): ModelOption[] {
+	const seen = new Set<string>();
+	const out: ModelOption[] = [];
+	const push = (provider: string, id: string, name?: string) => {
+		const value = `${provider}/${id}`;
+		if (!provider || !id || seen.has(value)) return;
+		seen.add(value);
+		out.push({ value, label: name && name !== id ? `${value} — ${name}` : value });
+	};
+	const scoped = (ctx.scopedModels ?? []) as Array<{ model?: { provider?: string; id?: string; name?: string } }>;
+	if (scoped.length > 0) {
+		for (const entry of scoped) {
+			if (entry.model?.provider && entry.model?.id) push(entry.model.provider, entry.model.id, entry.model.name);
+		}
+	} else {
+		try {
+			const available = ctx.modelRegistry.getAvailable() as Array<{
+				provider?: string;
+				id?: string;
+				name?: string;
+				type?: string;
+			}>;
+			for (const m of available) {
+				if (m.type !== undefined && m.type !== "chat") continue;
+				if (m.provider && m.id) push(m.provider, m.id, m.name);
+			}
+		} catch {
+			/* catalogue unreadable — session default still offered below */
 		}
 	}
-	return { flags, rest: rest.join(" ") };
+	if (ctx.model) push(ctx.model.provider, ctx.model.id);
+	return out.sort((a, b) => a.value.localeCompare(b.value));
+}
+
+/**
+ * Resolve worker/planner models: explicit flags win; otherwise prompt with a
+ * TUI picker when UI is available, else inherit the session model.
+ * Returns null when the user cancels a picker.
+ */
+export async function pickSwarmModels(
+	ctx: ExtensionCommandContext,
+	flags: { model?: string; plannerModel?: string },
+): Promise<{ workerModel?: string; plannerModel?: string } | null> {
+	if (flags.model && flags.plannerModel) return { workerModel: flags.model, plannerModel: flags.plannerModel };
+	if (!ctx.hasUI) return { workerModel: flags.model, plannerModel: flags.plannerModel };
+
+	const options = collectModelOptions(ctx);
+	const sessionLabel = ctx.model ? `Session default (${ctx.model.provider}/${ctx.model.id})` : "Session default";
+
+	let workerModel = flags.model;
+	if (!workerModel) {
+		const labels = [sessionLabel, ...options.map((o) => o.label)];
+		const picked = await ctx.ui.select("Swarm worker model", labels);
+		if (picked === undefined) return null;
+		const idx = labels.indexOf(picked);
+		workerModel = idx <= 0 ? undefined : options[idx - 1].value;
+	}
+
+	let plannerModel = flags.plannerModel;
+	if (!plannerModel) {
+		const workerLabel = workerModel ? `Same as workers (${workerModel})` : "Same as workers";
+		const labels = [workerLabel, sessionLabel, ...options.map((o) => o.label)];
+		const picked = await ctx.ui.select("Swarm planner model", labels);
+		if (picked === undefined) return null;
+		const idx = labels.indexOf(picked);
+		plannerModel = idx <= 1 ? undefined : options[idx - 2].value;
+		if (idx === 0) plannerModel = workerModel;
+	}
+
+	return { workerModel, plannerModel };
 }
 
