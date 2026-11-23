@@ -8,7 +8,7 @@ isolated `pi` subagents (one git worktree each), verify, and merge back.
 | What | How |
 |---|---|
 | Model-driven | `swarm` tool (`goal`, optional `tasks`, `maxWorkers`, `verify`, `review`, `dryRun`, …) |
-| Interactive | `/swarm <goal>` — wizard prompts for worker model, planner model, worker count, verification, and review |
+| Interactive | `/swarm <goal>` — wizard prompts for worker model, planner model, worker count, verification, and review; live phase/elapsed/task status is shown above the editor while it runs |
 | Inspect | `swarm_status` tool / `/swarm-status [runId]` |
 | Retry merge | `swarm_merge` tool / `/swarm-merge <runId>` |
 | Clean up | `swarm_cleanup` tool / `/swarm-cleanup <runId\|all>` |
@@ -23,8 +23,8 @@ isolated `pi` subagents (one git worktree each), verify, and merge back.
   often the best cost/quality trade.
 - Unknown models and missing API keys fail fast before anything spawns —
   never as N identical worker failures.
-- The `/swarm` command has no flags: it asks for both models (plus worker
-  count, verification, and review) through an interactive picker.
+- The `/swarm` command asks for both models (plus worker count,
+  verification, and review) through an interactive picker.
 
 ## How it works
 

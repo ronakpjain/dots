@@ -20,8 +20,9 @@ Fastest path — let the model drive:
 /swarm <goal>
 ```
 
-No flags: the command walks you through worker model, planner model, worker
-count, verification command, and reviewer pass interactively. (The `swarm` tool
+The command walks you through worker model, planner model, worker
+count, verification command, and reviewer pass interactively, then shows live
+phase/elapsed/task progress above the editor while it runs. (The `swarm` tool
 exposes the same choices as `workerModel` / `plannerModel` / `maxWorkers` /
 `verify` / `review` params for model-driven runs.)
 

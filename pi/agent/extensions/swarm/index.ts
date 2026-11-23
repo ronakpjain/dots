@@ -73,7 +73,7 @@ interface DriverCtx {
 	modelRegistry: DecomposeCtx["modelRegistry"];
 	hasUI: boolean;
 	ui: {
-		notify(msg: string, level: "info" | "success" | "warning" | "error"): void;
+		notify(msg: string, level: "info" | "warning" | "error"): void;
 		confirm(title: string, body: string): Promise<boolean>;
 	};
 }
@@ -105,6 +105,98 @@ function summarizeOutput(output: string): string {
 	return section.replace(/^[-*\d.)\s]+/, "").slice(0, 220) || "(no summary)";
 }
 
+function formatElapsed(ms: number): string {
+	const secs = Math.max(0, Math.round(ms / 1000));
+	if (secs < 60) return `${secs}s`;
+	const mins = Math.floor(secs / 60);
+	return `${mins}m${String(secs % 60).padStart(2, "0")}s`;
+}
+
+/**
+ * Live progress display for the /swarm command. The orchestrator takes minutes
+ * (planning, workers, verify, merge), so the footer + an above-editor widget
+ * show phase, elapsed time, and per-task status instead of going silent after
+ * the wizard closes.
+ */
+function createSwarmProgressUI(
+	ctx: ExtensionCommandContext,
+	goal: string,
+): { onProgress: ProgressFn; finish: () => void } {
+	const key = "swarm-progress";
+	const startedAt = Date.now();
+	let details: SwarmDetails | undefined;
+	let lastEvent = `planning · ${goal.slice(0, 90)}`;
+	let renderTimer: ReturnType<typeof setTimeout> | undefined;
+	let lastRender = 0;
+	let finished = false;
+
+	const icon = (status: string) =>
+		status === "merged" || status === "completed"
+			? "✓"
+			: status === "failed" || status === "merge-conflict"
+				? "✗"
+				: status === "running" || status === "verifying"
+					? "•"
+					: "○";
+
+	const render = () => {
+		renderTimer = undefined;
+		if (finished) return;
+		lastRender = Date.now();
+		const elapsed = formatElapsed(Date.now() - startedAt);
+		const tasks = details?.tasks ?? [];
+		const done = tasks.filter((t) => t.status === "completed" || t.status === "merged").length;
+		const status = details?.status ?? "planning";
+		const counts = tasks.length > 0 ? ` · ${done}/${tasks.length} done` : "";
+		ctx.ui.setStatus(key, `swarm ${status}${counts} · ${elapsed}`);
+
+		const lines = [`swarm · ${status}${counts} · ${elapsed}`, lastEvent.slice(0, 120)];
+		const shown = tasks.slice(0, 6);
+		for (const t of shown) {
+			const suffix =
+				t.status === "failed" && t.error
+					? ` — ${t.error.slice(0, 70)}`
+					: t.summary
+						? ` — ${t.summary.slice(0, 70)}`
+						: "";
+			lines.push(`${icon(t.status)} ${t.id} ${t.title.slice(0, 64)}${suffix}`);
+		}
+		if (tasks.length > shown.length) lines.push(`… +${tasks.length - shown.length} more task(s)`);
+		if (details?.runDir) lines.push(`logs: ${details.runDir}`);
+		ctx.ui.setWidget(key, lines);
+	};
+
+	const schedule = () => {
+		if (renderTimer || finished) return;
+		const wait = Math.max(0, 100 - (Date.now() - lastRender));
+		renderTimer = setTimeout(render, wait);
+	};
+
+	// Keep the elapsed clock moving even while a worker is quietly thinking.
+	const tick = setInterval(render, 1000);
+	(tick as { unref?: () => void }).unref?.();
+	render();
+
+	return {
+		onProgress: (partial) => {
+			details = partial.details;
+			const text = partial.content
+				.map((c) => c.text)
+				.join(" ")
+				.trim();
+			if (text) lastEvent = text;
+			schedule();
+		},
+		finish: () => {
+			finished = true;
+			if (renderTimer) clearTimeout(renderTimer);
+			clearInterval(tick);
+			ctx.ui.setWidget(key, undefined);
+			ctx.ui.setStatus(key, undefined);
+		},
+	};
+}
+
 // ---------------------------------------------------------------------------
 // The orchestrator
 // ---------------------------------------------------------------------------
@@ -130,6 +222,7 @@ async function runSwarm(
 		tasks: [],
 	};
 	await saveState(dctx.cwd, state);
+	emit(state);
 
 	// -- environment ---------------------------------------------------------
 	const git = await detectGit(pi.exec, dctx.cwd);
@@ -397,7 +490,7 @@ async function runSwarm(
 				signal: dctx.signal,
 				logPath: taskLogPath(dctx.cwd, runId, "review"),
 			}).catch(() => null);
-			if (review && review.status === "completed") {
+			if (review && review.status === "completed" && review.output.trim() && review.output !== "(no output)") {
 				reviewSection = `\n## Reviewer verdict\n${digestOutput(review.output, 3000)}`;
 			}
 		}
@@ -422,6 +515,7 @@ async function runSwarm(
 }
 
 function reportLine(state: SwarmRunState): string {
+	if (state.tasks.length === 0) return `Swarm ${state.runId}: ${state.status}…`;
 	const done = state.tasks.filter((t) => ["completed", "merged"].includes(t.status)).length;
 	return `Swarm ${state.runId}: ${done}/${state.tasks.length} tasks done (status: ${state.status})`;
 }
@@ -782,25 +876,32 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 			}
 			ctx.ui.notify(`Swarm starting: ${goal.slice(0, 120)}`, "info");
 			const dctx = driverCtxFromCommand(ctx);
-			const { report, state } = await runSwarm(
-				pi,
-				dctx,
-				{
-					goal,
-					maxWorkers,
-					sequential: maxWorkers === 1,
-					useWorktrees: true,
-					verify: verifyInput.trim() || undefined,
-					review,
-					workerModel: picked.workerModel,
-					plannerModel: picked.plannerModel,
-					timeoutMinutes: DEFAULT_TIMEOUT_MINUTES,
-					keepWorktrees: false,
-					dryRun: false,
-					taskBudgetChars: DEFAULT_TASK_BUDGET_CHARS,
-				},
-				undefined,
-			).catch((err) => ({ report: `Swarm failed: ${String(err)}`, state: null as unknown as SwarmRunState }));
+			const progress = createSwarmProgressUI(ctx, goal);
+			let report: string;
+			let state: SwarmRunState | null;
+			try {
+				({ report, state } = await runSwarm(
+					pi,
+					dctx,
+					{
+						goal,
+						maxWorkers,
+						sequential: maxWorkers === 1,
+						useWorktrees: true,
+						verify: verifyInput.trim() || undefined,
+						review,
+						workerModel: picked.workerModel,
+						plannerModel: picked.plannerModel,
+						timeoutMinutes: DEFAULT_TIMEOUT_MINUTES,
+						keepWorktrees: false,
+						dryRun: false,
+						taskBudgetChars: DEFAULT_TASK_BUDGET_CHARS,
+					},
+					progress.onProgress,
+				).catch((err) => ({ report: `Swarm failed: ${String(err)}`, state: null })));
+			} finally {
+				progress.finish();
+			}
 			ctx.ui.notify(report.slice(0, 4000), state && state.status === "failed" ? "error" : "info");
 		},
 	});
@@ -895,8 +996,8 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 }
 
 // ---------------------------------------------------------------------------
-// Interactive model picker (TUI). The /swarm command takes no flags:
-// models (and the remaining options) are always chosen through the wizard.
+// Interactive model picker (TUI) for the /swarm command wizard:
+// models (and the remaining options) are chosen through prompts.
 // ---------------------------------------------------------------------------
 
 export interface ModelOption {
@@ -914,7 +1015,9 @@ export function collectModelOptions(ctx: ExtensionCommandContext): ModelOption[]
 		seen.add(value);
 		out.push({ value, label: name && name !== id ? `${value} — ${name}` : value });
 	};
-	const scoped = (ctx.scopedModels ?? []) as Array<{ model?: { provider?: string; id?: string; name?: string } }>;
+	const scoped = (ctx.scopedModels ?? []) as readonly {
+		model?: { provider?: string; id?: string; name?: string };
+	}[];
 	if (scoped.length > 0) {
 		for (const entry of scoped) {
 			if (entry.model?.provider && entry.model?.id) push(entry.model.provider, entry.model.id, entry.model.name);
