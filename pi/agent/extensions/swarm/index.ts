@@ -1,0 +1,864 @@
+/**
+ * Swarm mode: an orchestrator that splits a goal into parallel tasks and fans
+ * out to isolated `pi` subagents, one per git worktree.
+ *
+ * Mechanisms:
+ * - Orchestrated decomposition (LLM planner -> JSON task graph, or caller-supplied tasks)
+ * - Dependency waves (topological scheduling, parallel within a wave)
+ * - Git worktrees (one branch + checkout per task, merged back as patches)
+ * - Context management (shared briefing packet, per-task budgets, compressed
+ *   handoffs between waves, digests-only back to the main context, full logs on disk)
+ * - File ownership map (overlap detection before anyone writes)
+ * - Verify + one fixer retry per task, then ordered merge with conflict capture
+ * - Optional reviewer pass over the merged result
+ * - Persistent run state (.pi/swarm/<runId>/) + status/merge/cleanup tools & commands
+ */
+
+import {
+	getMarkdownTheme,
+	type ExtensionAPI,
+	type ExtensionCommandContext,
+	type ExtensionToolContext,
+} from "@earendil-works/pi-coding-agent";
+import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
+import { Type } from "typebox";
+import { buildBriefingHeader, buildTaskPrompt, FIXER_SUFFIX, WORKER_SYSTEM_PROMPT } from "./briefing.ts";
+import { decomposeGoal, remapDependencies, type DecomposeCtx } from "./decompose.ts";
+import { createWorktrees, detectGit, readConventions, removeWorktree, repoMap, taskLogPath, worktreeDiff } from "./git.ts";
+import { mergeTasks, verifyWorktree } from "./merge.ts";
+import { initRunDir, listRuns, loadState, runDir, saveState } from "./state.ts";
+import {
+	DEFAULT_TASK_BUDGET_CHARS,
+	DEFAULT_TIMEOUT_MINUTES,
+	DEFAULT_WORKERS,
+	findOwnershipConflicts,
+	MAX_TIMEOUT_MINUTES,
+	MAX_WORKERS,
+	normalizeTasks,
+	newRunId,
+	groupWaves,
+	computeWaves,
+	type SwarmDetails,
+	type SwarmRunState,
+	type SwarmTask,
+	type SwarmTaskInput,
+} from "./types.ts";
+import { digestOutput, mapWithConcurrencyLimit, runWorker } from "./worker.ts";
+
+// ---------------------------------------------------------------------------
+// Shared driver types
+// ---------------------------------------------------------------------------
+
+interface SwarmRequest {
+	goal: string;
+	tasks?: SwarmTaskInput[];
+	maxWorkers: number;
+	sequential: boolean;
+	useWorktrees: boolean;
+	verify?: string;
+	review: boolean;
+	timeoutMinutes: number;
+	keepWorktrees: boolean;
+	dryRun: boolean;
+	taskBudgetChars: number;
+}
+
+interface DriverCtx {
+	cwd: string;
+	model?: { provider: string; id: string } | null;
+	thinkingLevel?: string;
+	signal?: AbortSignal;
+	modelRegistry: DecomposeCtx["modelRegistry"];
+	hasUI: boolean;
+	ui: {
+		notify(msg: string, level: "info" | "success" | "warning" | "error"): void;
+		confirm(title: string, body: string): Promise<boolean>;
+	};
+}
+
+type ProgressFn = (partial: { content: Array<{ type: "text"; text: string }>; details: SwarmDetails }) => void;
+
+function toDetails(state: SwarmRunState): SwarmDetails {
+	return {
+		runId: state.runId,
+		status: state.status,
+		tasks: state.tasks.map((t) => ({
+			id: t.id,
+			title: t.title,
+			status: t.status,
+			wave: t.wave,
+			summary: t.summary,
+			filesChanged: t.filesChanged,
+			error: t.error,
+		})),
+		mergeReport: state.mergeReport,
+		runDir: runDir(state.cwd, state.runId),
+	};
+}
+
+function summarizeOutput(output: string): string {
+	// Prefer the ## Completed section the worker contract requires.
+	const m = /## Completed\s*\n([\s\S]*?)(?=\n## |$)/.exec(output);
+	const section = (m?.[1] ?? output).trim().split("\n").filter(Boolean).slice(0, 4).join(" / ");
+	return section.replace(/^[-*\d.)\s]+/, "").slice(0, 220) || "(no summary)";
+}
+
+// ---------------------------------------------------------------------------
+// The orchestrator
+// ---------------------------------------------------------------------------
+
+async function runSwarm(
+	pi: ExtensionAPI,
+	dctx: DriverCtx,
+	req: SwarmRequest,
+	onProgress?: ProgressFn,
+): Promise<{ report: string; state: SwarmRunState; isError: boolean }> {
+	const emit = (state: SwarmRunState) => onProgress?.({ content: [{ type: "text", text: reportLine(state) }], details: toDetails(state) });
+	const runId = newRunId();
+	const dir = await initRunDir(dctx.cwd, runId);
+
+	const state: SwarmRunState = {
+		runId,
+		goal: req.goal,
+		status: "planning",
+		createdAt: Date.now(),
+		cwd: dctx.cwd,
+		worktreesUsed: false,
+		verify: req.verify,
+		tasks: [],
+	};
+	await saveState(dctx.cwd, state);
+
+	// -- environment ---------------------------------------------------------
+	const git = await detectGit(pi.exec, dctx.cwd);
+	const worktreesUsed = req.useWorktrees && git.isRepo;
+	state.gitRoot = git.root;
+	state.baseBranch = git.branch;
+	state.baseCommit = git.commit;
+	state.worktreesUsed = worktreesUsed;
+
+	const notes: string[] = [];
+	if (req.useWorktrees && !git.isRepo) notes.push("not a git repo — running in shared directory with file-ownership only");
+	if (git.dirty) notes.push(`working tree is dirty (${git.branch}); worktrees branch from HEAD, uncommitted changes stay behind`);
+
+	const [map, conventions] = worktreesUsed
+		? await Promise.all([repoMap(pi.exec, dctx.cwd, git.root!), readConventions(pi.exec, git.root!)])
+		: ["(worktrees disabled — no repo map)", "(no conventions lookup without a repo)"];
+
+	// -- decomposition -------------------------------------------------------
+	let tasks: SwarmTask[];
+	let fallbackNote = "";
+	if (req.tasks && req.tasks.length > 0) {
+		tasks = normalizeTasks(req.tasks.slice(0, 12));
+		notes.push(`${tasks.length} caller-supplied tasks (no planner pass)`);
+	} else {
+		const repoContext = `${map.slice(0, 4000)}\n\n${conventions.slice(0, 1500)}`;
+		const { tasks: inputs, fallback, rawReply } = await decomposeGoal(dctx, req.goal, repoContext);
+		tasks = normalizeTasks(inputs);
+		if (fallback) {
+			fallbackNote = rawReply ?? "planner fallback";
+			notes.push(`planner fallback: ${fallbackNote.slice(0, 160)}`);
+		}
+	}
+	// Remap title-based dependsOn onto ids, then schedule.
+	remapDependencies(
+		tasks.map((t) => t.title),
+		tasks.map((t) => t.id),
+		tasks,
+	);
+	try {
+		computeWaves(tasks);
+	} catch {
+		for (const t of tasks) {
+			t.dependsOn = [];
+			t.wave = 0;
+		}
+		notes.push("dependency cycle detected — flattened to a single wave");
+	}
+	const conflicts = findOwnershipConflicts(tasks);
+	if (conflicts.length > 0) {
+		notes.push(
+			`file-ownership overlaps (merge risk): ${conflicts.map((c) => `${c.file} (${c.tasks.join("+")})`).join("; ").slice(0, 300)}`,
+		);
+	}
+	state.tasks = tasks;
+	state.status = "running";
+	await saveState(dctx.cwd, state);
+	emit(state);
+
+	const waves = groupWaves(tasks);
+	const concurrency = req.sequential ? 1 : Math.max(1, Math.min(req.maxWorkers, MAX_WORKERS));
+	const dispatchModel = dctx.model ? `${dctx.model.provider}/${dctx.model.id}` : undefined;
+
+	if (req.dryRun) {
+		state.status = "done";
+		state.mergeReport = "dry run — no workers spawned, no worktrees created";
+		await saveState(dctx.cwd, state);
+		return { report: planReport(state, waves, notes, dir), state, isError: false };
+	}
+
+	// -- worktrees -----------------------------------------------------------
+	if (worktreesUsed) {
+		try {
+			await createWorktrees(
+				pi.exec,
+				{ cwd: dctx.cwd, runId, baseCommit: git.commit, tasks },
+				(msg) => onProgress?.({ content: [{ type: "text", text: msg }], details: toDetails(state) }),
+			);
+		} catch (err) {
+			state.status = "failed";
+			await saveState(dctx.cwd, state);
+			return { report: `Swarm ${runId} failed during worktree setup: ${String(err)}`, state, isError: true };
+		}
+		await saveState(dctx.cwd, state);
+	}
+
+	// -- waves ----------------------------------------------------------------
+	const timeoutMs = Math.max(1, Math.min(req.timeoutMinutes, MAX_TIMEOUT_MINUTES)) * 60_000;
+
+	for (const wave of waves) {
+		const completedSoFar = tasks
+			.filter((t) => t.status === "merged" || t.status === "completed")
+			.map((t) => ({ id: t.id, title: t.title, summary: t.summary ?? "(no summary)" }));
+		const header = buildBriefingHeader({
+			goal: req.goal,
+			runId,
+			repoMap: map.slice(0, 6000),
+			conventions: conventions.slice(0, 2000),
+			baseBranch: git.branch,
+			verify: req.verify,
+			completedSummaries: completedSoFar,
+		});
+
+		await mapWithConcurrencyLimit(wave, concurrency, async (task) => {
+			task.status = "running";
+			await saveState(dctx.cwd, state);
+			const taskCwd = task.worktree ?? dctx.cwd;
+			const prompt = buildTaskPrompt(task, header);
+			const progress = (msg: string) =>
+				onProgress?.({ content: [{ type: "text", text: `[${runId}] ${msg}` }], details: toDetails(state) });
+
+			let res = await runWorker({
+				taskId: task.id,
+				taskTitle: task.title,
+				prompt,
+				cwd: taskCwd,
+				systemPrompt: WORKER_SYSTEM_PROMPT,
+				model: dispatchModel,
+				thinking: dctx.thinkingLevel,
+				timeoutMs,
+				signal: dctx.signal,
+				logPath: taskLogPath(dctx.cwd, runId, task.id),
+				onProgress: progress,
+			});
+
+			if (res.status === "aborted") {
+				task.status = "failed";
+				task.error = "aborted";
+				await saveState(dctx.cwd, state);
+				return;
+			}
+
+			// Verify (worktree runs only) + one fixer retry.
+			if (res.status === "completed" && task.worktree && req.verify) {
+				task.status = "verifying";
+				const check = await verifyWorktree(pi.exec, task.worktree, req.verify, task.id, progress);
+				task.verifyOutput = check.output;
+				if (!check.ok && !task.retried) {
+					task.retried = true;
+					progress(`worker ${task.id} failed verification — one fixer retry`);
+					res = await runWorker({
+						taskId: task.id,
+						taskTitle: `${task.title} (fixer retry)`,
+						prompt: `${prompt}${FIXER_SUFFIX(check.output)}`,
+						cwd: taskCwd,
+						systemPrompt: WORKER_SYSTEM_PROMPT,
+						model: dispatchModel,
+						thinking: dctx.thinkingLevel,
+						timeoutMs,
+						signal: dctx.signal,
+						logPath: taskLogPath(dctx.cwd, runId, `${task.id}-retry`),
+						onProgress: progress,
+					});
+					if (res.status === "completed") {
+						const recheck = await verifyWorktree(pi.exec, task.worktree!, req.verify, task.id, progress);
+						task.verifyOutput = recheck.output;
+						if (!recheck.ok) {
+							res.status = "failed";
+							res.errorMessage = `verification still failing after retry:\n${recheck.output.slice(-800)}`;
+						}
+					}
+				} else if (!check.ok) {
+					res.status = "failed";
+					res.errorMessage = `verification failed:\n${check.output.slice(-800)}`;
+				}
+			}
+
+			if (res.status === "completed") {
+				task.status = "completed";
+				task.summary = summarizeOutput(res.output);
+				task.usage = { input: res.usage.input, output: res.usage.output, cost: res.usage.cost, turns: res.usage.turns };
+				// Persist the digest next to the full log for handoffs that outlive this context.
+				const { appendFile } = await import("node:fs/promises");
+				await appendFile(
+					taskLogPath(dctx.cwd, runId, task.id),
+					`\n\n# --- digest ---\n${digestOutput(res.output, req.taskBudgetChars)}\n`,
+				).catch(() => {});
+			} else {
+				task.status = "failed";
+				task.error = (res.errorMessage ?? res.output).slice(0, 600);
+			}
+			await saveState(dctx.cwd, state);
+			emit(state);
+		});
+	}
+
+	// -- merge -----------------------------------------------------------------
+	state.status = "merging";
+	await saveState(dctx.cwd, state);
+	if (worktreesUsed) {
+		const outcome = await mergeTasks(pi.exec, dctx.cwd, tasks, {
+			keepWorktrees: req.keepWorktrees,
+			onEvent: (msg) => onProgress?.({ content: [{ type: "text", text: `[${runId}] ${msg}` }], details: toDetails(state) }),
+		});
+		state.mergeReport = outcome.report;
+	} else {
+		// No worktrees: workers edited the shared tree in place. Just record diffs.
+		for (const t of tasks) {
+			if (t.status === "completed") {
+				t.status = "merged";
+				t.filesChanged = t.files ?? [];
+			}
+		}
+		state.mergeReport = "no worktrees — workers edited the shared tree directly; review with git status/diff";
+	}
+
+	// -- optional reviewer ------------------------------------------------------
+	let reviewSection = "";
+	if (req.review && git.isRepo && git.commit) {
+		const stat = await pi.exec("git", ["diff", "--stat", git.commit], { cwd: dctx.cwd, timeout: 30_000 }).catch(() => null);
+		const diffStat = stat && stat.code === 0 ? stat.stdout.trim().slice(0, 3000) : "(diff unavailable)";
+		if (diffStat) {
+			const review = await runWorker({
+				taskId: "review",
+				taskTitle: "review merged swarm result",
+				prompt: [
+					`# Review task`,
+					`The swarm implemented this goal: ${req.goal}`,
+					`Changed files vs base ${git.commit.slice(0, 8)} (stat):`,
+					"```",
+					diffStat,
+					"```",
+					`Read the changed files in ${dctx.cwd} and report: Critical issues (must fix), Warnings (should fix), and a 2-sentence verdict. Do NOT modify anything.`,
+				].join("\n"),
+				cwd: dctx.cwd,
+				systemPrompt: "You are a senior code reviewer. Read-only: never modify files, never commit, never push.",
+				model: dispatchModel,
+				timeoutMs: Math.min(timeoutMs, 10 * 60_000),
+				signal: dctx.signal,
+				logPath: taskLogPath(dctx.cwd, runId, "review"),
+			}).catch(() => null);
+			if (review && review.status === "completed") {
+				reviewSection = `\n## Reviewer verdict\n${digestOutput(review.output, 3000)}`;
+			}
+		}
+	}
+
+	const failed = tasks.filter((t) => t.status === "failed" || t.status === "merge-conflict");
+	state.status = failed.length === 0 ? "done" : tasks.some((t) => t.status === "merged") ? "partial" : "failed";
+	await saveState(dctx.cwd, state);
+
+	try {
+		pi.appendEntry("swarm-run", {
+			runId,
+			goal: req.goal.slice(0, 500),
+			status: state.status,
+			tasks: tasks.map((t) => `${t.id}:${t.status}`).join(","),
+		});
+	} catch {
+		/* session persistence is best-effort */
+	}
+
+	return { report: finalReport(state, notes, dir, reviewSection, req), state, isError: state.status === "failed" };
+}
+
+function reportLine(state: SwarmRunState): string {
+	const done = state.tasks.filter((t) => ["completed", "merged"].includes(t.status)).length;
+	return `Swarm ${state.runId}: ${done}/${state.tasks.length} tasks done (status: ${state.status})`;
+}
+
+function planReport(state: SwarmRunState, waves: SwarmTask[][], notes: string[], dir: string): string {
+	const waveLines = waves.map((w, i) => `wave ${i} [${w.map((t) => t.id).join(", ")}]: ${w.map((t) => t.title).join(" | ")}`);
+	return [
+		`Swarm ${state.runId} — DRY RUN (no workers spawned)`,
+		`Goal: ${state.goal}`,
+		`Worktrees: ${state.worktreesUsed ? "yes" : "no"}${state.baseBranch ? ` (from ${state.baseBranch}@${state.baseCommit?.slice(0, 8)})` : ""}`,
+		``,
+		`Plan (${state.tasks.length} tasks, ${waves.length} waves):`,
+		...state.tasks.map(
+			(t) => `- ${t.id} (wave ${t.wave}): ${t.title}${t.files?.length ? ` [${t.files.join(", ")}]` : ""}${t.dependsOn?.length ? ` after ${t.dependsOn.join(",")}` : ""}`,
+		),
+		``,
+		...waveLines,
+		notes.length ? `\nNotes:\n- ${notes.join("\n- ")}` : "",
+		`\nRun dir: ${dir}`,
+	].join("\n");
+}
+
+function finalReport(state: SwarmRunState, notes: string[], dir: string, review: string, req: SwarmRequest): string {
+	const icon = (s: string) => (s === "merged" || s === "completed" ? "✓" : s === "failed" || s === "merge-conflict" ? "✗" : "•");
+	const lines = [
+		`Swarm ${state.runId}: ${state.status.toUpperCase()} — ${state.tasks.filter((t) => t.status === "merged").length}/${state.tasks.length} merged`,
+		`Goal: ${state.goal}`,
+		`Mode: ${state.worktreesUsed ? `worktrees from ${state.baseBranch}@${state.baseCommit?.slice(0, 8)}` : "shared tree"}${req.verify ? `, verify: \`${req.verify}\`` : ""}`,
+		``,
+		...state.tasks.map((t) => {
+			const extra =
+				t.status === "merged" || t.status === "completed"
+					? ` — ${t.summary ?? ""}${t.filesChanged?.length ? ` (${t.filesChanged.length} files)` : ""}`
+					: t.status === "failed"
+						? ` — FAILED: ${(t.error ?? "").slice(0, 200)}`
+						: t.status === "merge-conflict"
+							? ` — CONFLICT (worktree kept at ${t.worktree})`
+							: ` — ${t.status}`;
+			return `${icon(t.status)} ${t.id} ${t.title}${extra}`;
+		}),
+		``,
+		`Merge:\n${state.mergeReport ?? "(none)"}`,
+		review,
+		notes.length ? `\nNotes:\n- ${notes.join("\n- ")}` : "",
+		`\nFull logs: ${dir}/logs/ — state: ${dir}/state.json`,
+		state.status !== "done"
+			? `Next: /swarm-merge ${state.runId} to retry the merge, /swarm-cleanup ${state.runId} to remove worktrees`
+			: `Cleanup: /swarm-cleanup ${state.runId}`,
+	].filter(Boolean);
+	return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Tool + command schemas
+// ---------------------------------------------------------------------------
+
+const SwarmTaskSchema = Type.Object({
+	title: Type.String({ description: "Short task title" }),
+	detail: Type.String({ description: "Full implementation brief: exact files, functions, done criteria" }),
+	files: Type.Optional(Type.Array(Type.String(), { description: "Files this task owns (exclusive write access)" })),
+	dependsOn: Type.Optional(Type.Array(Type.String(), { description: "Task ids that must finish first (t1, t2…)" })),
+	acceptance: Type.Optional(Type.String({ description: "How to tell the task is done" })),
+});
+
+const SwarmParams = Type.Object({
+	goal: Type.String({ description: "The overall goal to implement" }),
+	tasks: Type.Optional(
+		Type.Array(SwarmTaskSchema, {
+			description: "Pre-decomposed tasks (skip the planner pass). Ids t1..tn assigned in order.",
+		}),
+	),
+	maxWorkers: Type.Optional(Type.Number({ description: "Max parallel workers, 1-8. Default: 4" })),
+	sequential: Type.Optional(Type.Boolean({ description: "Run one worker at a time. Default: false" })),
+	useWorktrees: Type.Optional(Type.Boolean({ description: "Isolate each task in a git worktree. Default: true" })),
+	verify: Type.Optional(Type.String({ description: "Shell command run in each worktree before merge (e.g. npm test)" })),
+	review: Type.Optional(Type.Boolean({ description: "Reviewer pass over the merged result. Default: false" })),
+	timeoutMinutes: Type.Optional(Type.Number({ description: "Per-worker timeout in minutes, max 60. Default: 15" })),
+	keepWorktrees: Type.Optional(Type.Boolean({ description: "Keep worktrees after merge. Default: false" })),
+	dryRun: Type.Optional(Type.Boolean({ description: "Plan only: decompose and show waves without spawning workers" })),
+});
+
+function paramsToRequest(params: {
+	goal: string;
+	tasks?: SwarmTaskInput[];
+	maxWorkers?: number;
+	sequential?: boolean;
+	useWorktrees?: boolean;
+	verify?: string;
+	review?: boolean;
+	timeoutMinutes?: number;
+	keepWorktrees?: boolean;
+	dryRun?: boolean;
+}): SwarmRequest {
+	return {
+		goal: params.goal,
+		tasks: params.tasks,
+		maxWorkers: Math.max(1, Math.min(params.maxWorkers ?? DEFAULT_WORKERS, MAX_WORKERS)),
+		sequential: params.sequential ?? false,
+		useWorktrees: params.useWorktrees ?? true,
+		verify: params.verify?.trim() || undefined,
+		review: params.review ?? false,
+		timeoutMinutes: Math.max(1, Math.min(params.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES, MAX_TIMEOUT_MINUTES)),
+		keepWorktrees: params.keepWorktrees ?? false,
+		dryRun: params.dryRun ?? false,
+		taskBudgetChars: DEFAULT_TASK_BUDGET_CHARS,
+	};
+}
+
+function driverCtxFromTool(ctx: ExtensionToolContext): DriverCtx {
+	return {
+		cwd: ctx.cwd,
+		model: ctx.model ?? null,
+		thinkingLevel: (ctx as unknown as { thinkingLevel?: string }).thinkingLevel,
+		signal: ctx.signal ?? undefined,
+		modelRegistry: ctx.modelRegistry as unknown as DecomposeCtx["modelRegistry"],
+		hasUI: ctx.hasUI,
+		ui: { notify: ctx.ui.notify.bind(ctx.ui), confirm: ctx.ui.confirm.bind(ctx.ui) },
+	};
+}
+
+function driverCtxFromCommand(ctx: ExtensionCommandContext): DriverCtx {
+	return {
+		cwd: ctx.cwd,
+		model: ctx.model ?? null,
+		signal: undefined,
+		modelRegistry: ctx.modelRegistry as unknown as DecomposeCtx["modelRegistry"],
+		hasUI: ctx.hasUI,
+		ui: { notify: ctx.ui.notify.bind(ctx.ui), confirm: ctx.ui.confirm.bind(ctx.ui) },
+	};
+}
+
+// ---------------------------------------------------------------------------
+// Extension
+// ---------------------------------------------------------------------------
+
+export default function swarmExtension(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "swarm",
+		label: "Swarm",
+		description: [
+			"Run a goal as a parallel swarm: decompose into tasks, fan out to isolated subagents (one git worktree each), verify, and merge back.",
+			"Use swarm when a task splits into 2+ independent pieces (multi-file features, parallel refactors, test+impl, docs+code).",
+			"Do NOT use for single-file tweaks or strictly sequential work — the orchestration overhead is not worth it.",
+			"Returns a digest only (full worker logs stay on disk) to protect main-context tokens.",
+		].join(" "),
+		parameters: SwarmParams,
+		async execute(toolCallId, params, signal, onUpdate, ctx) {
+			void toolCallId;
+			if (!params.goal?.trim()) {
+				return {
+					content: [{ type: "text", text: "swarm needs a non-empty goal." }],
+					details: { runId: "none", status: "failed", tasks: [], isError: true } satisfies SwarmDetails,
+					isError: true,
+				};
+			}
+			const dctx = driverCtxFromTool(ctx);
+			dctx.signal = signal ?? undefined;
+			const req = paramsToRequest(params);
+			const { report, state, isError } = await runSwarm(pi, dctx, req, (partial) =>
+				onUpdate?.({ content: partial.content, details: partial.details }),
+			);
+			return { content: [{ type: "text", text: report }], details: toDetails(state), isError };
+		},
+		renderCall(args, theme) {
+			let text = `${theme.fg("toolTitle", theme.bold("swarm"))} ${theme.fg("accent", String(args.goal ?? "").slice(0, 80))}`;
+			const flags: string[] = [];
+			if (args.sequential) flags.push("sequential");
+			if (args.useWorktrees === false) flags.push("no-worktree");
+			if (args.dryRun) flags.push("dry-run");
+			if (args.maxWorkers) flags.push(`${args.maxWorkers} workers`);
+			if (args.verify) flags.push(`verify: ${args.verify}`);
+			if (flags.length) text += theme.fg("muted", ` [${flags.join(", ")}]`);
+			return new Text(text, 0, 0);
+		},
+		renderResult(result, { expanded }, theme) {
+			const details = result.details as SwarmDetails | undefined;
+			if (!details || details.tasks.length === 0) {
+				const text = result.content[0];
+				return new Text(text?.type === "text" ? text.text : "(no output)", 0, 0);
+			}
+			const mdTheme = getMarkdownTheme();
+			const icon = (s: string) =>
+				s === "merged" || s === "completed" ? theme.fg("success", "✓") : s === "failed" || s === "merge-conflict" ? theme.fg("error", "✗") : theme.fg("warning", "•");
+			if (!expanded) {
+				let text = `${theme.fg("toolTitle", theme.bold("swarm"))} ${theme.fg("accent", details.runId)} ${theme.fg("muted", details.status)}`;
+				for (const t of details.tasks) {
+					text += `\n${icon(t.status)} ${theme.fg("accent", t.id)} ${t.title}`;
+					if (t.status === "failed" && t.error) text += ` ${theme.fg("error", t.error.slice(0, 100))}`;
+					else if (t.summary) text += ` ${theme.fg("dim", t.summary.slice(0, 100))}`;
+				}
+				if (details.mergeReport) text += `\n${theme.fg("dim", details.mergeReport.split("\n")[0])}`;
+				return new Text(text, 0, 0);
+			}
+			const c = new Container();
+			c.addChild(new Text(`${theme.fg("toolTitle", theme.bold("swarm"))} ${theme.fg("accent", details.runId)} ${theme.fg("muted", details.status)}`, 0, 0));
+			for (const t of details.tasks) {
+				c.addChild(new Spacer(1));
+				c.addChild(new Text(`${icon(t.status)} ${theme.fg("accent", `${t.id} (wave ${t.wave})`)} ${t.title}`, 0, 0));
+				if (t.summary) c.addChild(new Text(theme.fg("dim", t.summary), 0, 0));
+				if (t.filesChanged?.length) c.addChild(new Text(theme.fg("muted", `files: ${t.filesChanged.join(", ").slice(0, 300)}`), 0, 0));
+				if (t.error) c.addChild(new Text(theme.fg("error", t.error.slice(0, 500)), 0, 0));
+			}
+			if (details.mergeReport) {
+				c.addChild(new Spacer(1));
+				c.addChild(new Markdown(`**Merge**\n${details.mergeReport}`, 0, 0, mdTheme));
+			}
+			if (details.runDir) c.addChild(new Text(theme.fg("dim", `run dir: ${details.runDir}`), 0, 0));
+			return c;
+		},
+	});
+
+	pi.registerTool({
+		name: "swarm_status",
+		label: "Swarm status",
+		description: "Show status of a swarm run (or list recent runs when runId is omitted). Reads .pi/swarm/<runId>/state.json.",
+		parameters: Type.Object({
+			runId: Type.Optional(Type.String({ description: "Run id; omit to list recent runs" })),
+		}),
+		async execute(_id, params, _signal, _onUpdate, ctx) {
+			if (!params.runId) {
+				const runs = await listRuns(ctx.cwd);
+				if (runs.length === 0) return { content: [{ type: "text", text: "No swarm runs yet." }], details: { runs: [] } };
+				const lines: string[] = [];
+				for (const r of runs.slice(0, 10)) {
+					const s = await loadState(ctx.cwd, r.runId);
+					lines.push(
+						s
+							? `${s.runId}: ${s.status} — ${s.tasks.filter((t) => t.status === "merged").length}/${s.tasks.length} merged — ${s.goal.slice(0, 80)}`
+							: `${r.runId}: (unreadable state)`,
+					);
+				}
+				return { content: [{ type: "text", text: lines.join("\n") }], details: { runs: lines } };
+			}
+			const s = await loadState(ctx.cwd, params.runId);
+			if (!s) {
+				return { content: [{ type: "text", text: `No swarm run "${params.runId}".` }], details: {}, isError: true };
+			}
+			return { content: [{ type: "text", text: finalReport(s, [], runDir(ctx.cwd, s.runId), "", paramsToRequest({ goal: s.goal })) }], details: toDetails(s) };
+		},
+	});
+
+	pi.registerTool({
+		name: "swarm_merge",
+		label: "Swarm merge",
+		description: "Retry merging a swarm run's completed worktrees into the main checkout. Keeps conflicting worktrees for manual resolution.",
+		parameters: Type.Object({
+			runId: Type.String({ description: "Run id to merge" }),
+			keepWorktrees: Type.Optional(Type.Boolean({ description: "Keep worktrees after merge. Default: false" })),
+		}),
+		async execute(_id, params, _signal, onUpdate, ctx) {
+			const s = await loadState(ctx.cwd, params.runId);
+			if (!s) {
+				return { content: [{ type: "text", text: `No swarm run "${params.runId}".` }], details: {}, isError: true };
+			}
+			// Re-check diffs so merge reflects current worktree contents.
+			for (const t of s.tasks) {
+				if ((t.status === "completed" || t.status === "merge-conflict") && t.worktree) {
+					const diff = await worktreeDiff(pi.exec, t.worktree).catch(() => null);
+					t.filesChanged = diff?.files ?? [];
+					if (t.status === "merge-conflict") t.status = "completed";
+				}
+			}
+			const outcome = await mergeTasks(pi.exec, ctx.cwd, s.tasks, {
+				keepWorktrees: params.keepWorktrees ?? false,
+				onEvent: (msg) => onUpdate?.({ content: [{ type: "text", text: msg }], details: toDetails(s) }),
+			});
+			s.mergeReport = outcome.report;
+			const failed = s.tasks.filter((t) => t.status === "failed" || t.status === "merge-conflict");
+			s.status = failed.length === 0 ? "done" : s.tasks.some((t) => t.status === "merged") ? "partial" : "failed";
+			await saveState(ctx.cwd, s);
+			return {
+				content: [{ type: "text", text: `Swarm ${s.runId} merge: ${s.status}\n${outcome.report}` }],
+				details: toDetails(s),
+				isError: s.status === "failed",
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: "swarm_cleanup",
+		label: "Swarm cleanup",
+		description: "Remove a swarm run's worktrees/branches (keeps state.json + logs). Pass runId or 'all'.",
+		parameters: Type.Object({
+			runId: Type.String({ description: "Run id or 'all'" }),
+		}),
+		async execute(_id, params, _signal, _onUpdate, ctx) {
+			const ids =
+				params.runId === "all" ? (await listRuns(ctx.cwd)).map((r) => r.runId) : [params.runId];
+			const removed: string[] = [];
+			for (const id of ids) {
+				const s = await loadState(ctx.cwd, id);
+				if (!s) continue;
+				for (const t of s.tasks) {
+					if (t.worktree) {
+						await removeWorktree(pi.exec, ctx.cwd, t.worktree, t.branch);
+						t.worktree = undefined;
+					}
+				}
+				await saveState(ctx.cwd, s);
+				removed.push(id);
+			}
+			await pi.exec("git", ["worktree", "prune"], { cwd: ctx.cwd, timeout: 30_000 }).catch(() => null);
+			return {
+				content: [{ type: "text", text: removed.length ? `Cleaned worktrees for: ${removed.join(", ")}` : "Nothing to clean." }],
+				details: { cleaned: removed },
+			};
+		},
+	});
+
+	// -- slash commands --------------------------------------------------------
+	pi.registerCommand("swarm", {
+		description: "Fan out a goal to parallel subagents (git worktrees). /swarm [--workers N] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>",
+		handler: async (args, ctx) => {
+			const { flags, rest } = parseSwarmArgs(args);
+			if (!rest.trim()) {
+				ctx.ui.notify("Usage: /swarm [--workers N] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>", "warning");
+				return;
+			}
+			if (!ctx.model) {
+				ctx.ui.notify("No model selected — cannot plan the swarm.", "error");
+				return;
+			}
+			if (flags.worktrees && ctx.hasUI) {
+				const git = await detectGit(pi.exec, ctx.cwd);
+				if (git.isRepo && git.dirty) {
+					const ok = await ctx.ui.confirm(
+						"Dirty working tree",
+						`Branch ${git.branch} has uncommitted changes. Swarm worktrees will branch from HEAD without them. Continue?`,
+					);
+					if (!ok) return;
+				}
+			}
+			ctx.ui.notify(`Swarm starting: ${rest.slice(0, 120)}`, "info");
+			const dctx = driverCtxFromCommand(ctx);
+			const { report, state } = await runSwarm(
+				pi,
+				dctx,
+				{
+					goal: rest,
+					maxWorkers: flags.workers,
+					sequential: flags.sequential,
+					useWorktrees: flags.worktrees,
+					verify: flags.verify,
+					review: flags.review,
+					timeoutMinutes: flags.timeout,
+					keepWorktrees: false,
+					dryRun: flags.dryRun,
+					taskBudgetChars: DEFAULT_TASK_BUDGET_CHARS,
+				},
+				undefined,
+			).catch((err) => ({ report: `Swarm failed: ${String(err)}`, state: null as unknown as SwarmRunState }));
+			ctx.ui.notify(report.slice(0, 4000), state && state.status === "failed" ? "error" : "info");
+		},
+	});
+
+	pi.registerCommand("swarm-status", {
+		description: "Show swarm runs. /swarm-status [runId]",
+		handler: async (args, ctx) => {
+			const runId = args.trim();
+			if (!runId) {
+				const runs = await listRuns(ctx.cwd);
+				if (runs.length === 0) {
+					ctx.ui.notify("No swarm runs yet.", "info");
+					return;
+				}
+				const lines: string[] = [];
+				for (const r of runs.slice(0, 10)) {
+					const s = await loadState(ctx.cwd, r.runId);
+					lines.push(
+						s
+							? `${s.runId}: ${s.status} — ${s.tasks.filter((t) => t.status === "merged").length}/${s.tasks.length} merged — ${s.goal.slice(0, 70)}`
+							: `${r.runId}: (unreadable)`,
+					);
+				}
+				ctx.ui.notify(lines.join("\n"), "info");
+				return;
+			}
+			const s = await loadState(ctx.cwd, runId);
+			ctx.ui.notify(s ? finalReport(s, [], runDir(ctx.cwd, s.runId), "", paramsToRequest({ goal: s.goal })) : `No swarm run "${runId}".`, s ? "info" : "warning");
+		},
+	});
+
+	pi.registerCommand("swarm-merge", {
+		description: "Retry merging a swarm run's worktrees. /swarm-merge <runId>",
+		handler: async (args, ctx) => {
+			const runId = args.trim();
+			if (!runId) {
+				ctx.ui.notify("Usage: /swarm-merge <runId>", "warning");
+				return;
+			}
+			const s = await loadState(ctx.cwd, runId);
+			if (!s) {
+				ctx.ui.notify(`No swarm run "${runId}".`, "warning");
+				return;
+			}
+			for (const t of s.tasks) {
+				if ((t.status === "completed" || t.status === "merge-conflict") && t.worktree) {
+					const diff = await worktreeDiff(pi.exec, t.worktree).catch(() => null);
+					t.filesChanged = diff?.files ?? [];
+					if (t.status === "merge-conflict") t.status = "completed";
+				}
+			}
+			const outcome = await mergeTasks(pi.exec, ctx.cwd, s.tasks, { keepWorktrees: false });
+			s.mergeReport = outcome.report;
+			const failed = s.tasks.filter((t) => t.status === "failed" || t.status === "merge-conflict");
+			s.status = failed.length === 0 ? "done" : s.tasks.some((t) => t.status === "merged") ? "partial" : "failed";
+			await saveState(ctx.cwd, s);
+			ctx.ui.notify(`Swarm ${runId} merge: ${s.status}\n${outcome.report}`.slice(0, 3000), s.status === "failed" ? "error" : "info");
+		},
+	});
+
+	pi.registerCommand("swarm-cleanup", {
+		description: "Remove swarm worktrees. /swarm-cleanup <runId|all>",
+		handler: async (args, ctx) => {
+			const target = args.trim();
+			if (!target) {
+				ctx.ui.notify("Usage: /swarm-cleanup <runId|all>", "warning");
+				return;
+			}
+			const ids = target === "all" ? (await listRuns(ctx.cwd)).map((r) => r.runId) : [target];
+			const removed: string[] = [];
+			for (const id of ids) {
+				const s = await loadState(ctx.cwd, id);
+				if (!s) continue;
+				for (const t of s.tasks) {
+					if (t.worktree) {
+						await removeWorktree(pi.exec, ctx.cwd, t.worktree, t.branch);
+						t.worktree = undefined;
+					}
+				}
+				await saveState(ctx.cwd, s);
+				removed.push(id);
+			}
+			await pi.exec("git", ["worktree", "prune"], { cwd: ctx.cwd, timeout: 30_000 }).catch(() => null);
+			ctx.ui.notify(removed.length ? `Cleaned worktrees for: ${removed.join(", ")}` : "Nothing to clean.", "info");
+		},
+	});
+
+	pi.on("session_shutdown", async () => {
+		// Workers are detached `pi` processes; nothing to kill here (they finish on their own).
+		// State on disk is the source of truth, so shutdown needs no action.
+	});
+}
+
+// ---------------------------------------------------------------------------
+// /swarm flag parsing
+// ---------------------------------------------------------------------------
+
+function parseSwarmArgs(args: string): {
+	flags: { workers: number; sequential: boolean; worktrees: boolean; verify?: string; review: boolean; dryRun: boolean; timeout: number };
+	rest: string;
+} {
+	const flags = { workers: DEFAULT_WORKERS, sequential: false, worktrees: true, verify: undefined as string | undefined, review: false, dryRun: false, timeout: DEFAULT_TIMEOUT_MINUTES };
+	const tokens = args.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+	const rest: string[] = [];
+	const unquote = (s: string) => s.replace(/^["']|["']$/g, "");
+	for (let i = 0; i < tokens.length; i++) {
+		const tok = tokens[i];
+		if (tok === "--sequential") flags.sequential = true;
+		else if (tok === "--no-worktree") flags.worktrees = false;
+		else if (tok === "--review") flags.review = true;
+		else if (tok === "--dry-run") flags.dryRun = true;
+		else if (/^--workers(=|\s|$)/.test(tok)) {
+			const v = tok.includes("=") ? tok.split("=").slice(1).join("=") : unquote(tokens[++i] ?? "");
+			const n = Number.parseInt(v, 10);
+			if (Number.isFinite(n)) flags.workers = Math.max(1, Math.min(n, MAX_WORKERS));
+		} else if (/^--timeout(=|\s|$)/.test(tok)) {
+			const v = tok.includes("=") ? tok.split("=").slice(1).join("=") : unquote(tokens[++i] ?? "");
+			const n = Number.parseInt(v, 10);
+			if (Number.isFinite(n)) flags.timeout = Math.max(1, Math.min(n, MAX_TIMEOUT_MINUTES));
+		} else if (/^--verify(=|\s|$)/.test(tok)) {
+			flags.verify = tok.includes("=") ? tok.split("=").slice(1).join("=") : unquote(tokens[++i] ?? "");
+		} else {
+			rest.push(tok);
+		}
+	}
+	return { flags, rest: rest.join(" ") };
+}
+
