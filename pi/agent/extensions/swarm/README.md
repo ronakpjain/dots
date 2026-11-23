@@ -8,10 +8,21 @@ isolated `pi` subagents (one git worktree each), verify, and merge back.
 | What | How |
 |---|---|
 | Model-driven | `swarm` tool (`goal`, optional `tasks`, `maxWorkers`, `verify`, `review`, `dryRun`, …) |
-| Interactive | `/swarm [--workers N] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>` |
+| Interactive | `/swarm [--workers N] [--model P/M] [--planner-model P/M] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>` |
 | Inspect | `swarm_status` tool / `/swarm-status [runId]` |
 | Retry merge | `swarm_merge` tool / `/swarm-merge <runId>` |
 | Clean up | `swarm_cleanup` tool / `/swarm-cleanup <runId\|all>` |
+
+## Model selection
+
+- `workerModel` (`--model`): model for worker subagents, as `provider/id`
+  (e.g. `openai/gpt-6-luna`). Default: inherit the current session model.
+  Cheap + fast models suit mechanical tasks; stronger models suit design-heavy ones.
+- `plannerModel` (`--planner-model`): model for the decomposition call.
+  Default: current session model. A strong planner with cheap workers is
+  often the best cost/quality trade.
+- Unknown models and missing API keys fail fast before anything spawns —
+  never as N identical worker failures.
 
 ## How it works
 

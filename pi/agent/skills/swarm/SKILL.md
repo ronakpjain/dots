@@ -17,8 +17,12 @@ Bad fit: single-file tweaks, strictly sequential work, exploratory debugging. Th
 Fastest path — let the model drive:
 
 ```
-/swarm [--workers N] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>
+/swarm [--workers N] [--model P/M] [--planner-model P/M] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>
 ```
+
+Model selection: `--model` sets the worker model, `--planner-model` the
+decomposer (both `provider/id`, e.g. `openai/gpt-6-luna`). Defaults inherit the
+session model. The `swarm` tool exposes the same as `workerModel` / `plannerModel`.
 
 Or ask directly: "swarm on <goal>". The `swarm` tool decomposes the goal (LLM planner pass), schedules dependency waves, spawns one isolated `pi` worker per task in its own worktree, verifies, and merges.
 
