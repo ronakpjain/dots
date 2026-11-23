@@ -4,14 +4,18 @@ import { uuidv7 } from "@earendil-works/pi-ai";
 import { MAX_TASKS, type SwarmTaskInput } from "./types.ts";
 
 // Loose structural typing so both tool-ctx and command-ctx fit.
+export interface ModelRegistryLike {
+	complete(
+		model: unknown,
+		input: { systemPrompt?: string; messages: Array<{ role: "user"; content: unknown[]; timestamp: number }> },
+		opts?: Record<string, unknown>,
+	): Promise<{ content: Array<{ type: string; text?: string }>; stopReason?: string }>;
+	find(provider: string, id: string): unknown;
+	hasConfiguredAuth?(model: unknown): boolean;
+}
+
 export interface DecomposeCtx {
-	modelRegistry: {
-		complete(
-			model: unknown,
-			input: { systemPrompt?: string; messages: Array<{ role: "user"; content: unknown[]; timestamp: number }> },
-			opts?: Record<string, unknown>,
-		): Promise<{ content: Array<{ type: string; text?: string }>; stopReason?: string }>;
-	};
+	modelRegistry: ModelRegistryLike;
 	model?: { provider: string; id: string } | null | undefined;
 	signal?: AbortSignal | undefined;
 }
@@ -34,6 +38,28 @@ function extractJson(text: string): unknown {
 	const end = text.lastIndexOf("}");
 	if (start < 0 || end <= start) throw new Error("no JSON object found");
 	return JSON.parse(text.slice(start, end + 1));
+}
+
+/** Parse a "provider/id" spec (optional ":thinking" suffix is stripped). */
+export function parseModelSpec(spec: string): { provider: string; id: string } | null {
+	const cleaned = spec.trim();
+	if (!cleaned) return null;
+	const noThinking = /:(off|minimal|low|medium|high|xhigh|max)$/.test(cleaned)
+		? cleaned.slice(0, cleaned.lastIndexOf(":"))
+		: cleaned;
+	const slash = noThinking.indexOf("/");
+	if (slash <= 0) return null;
+	const provider = noThinking.slice(0, slash).trim();
+	const id = noThinking.slice(slash + 1).trim();
+	return provider && id ? { provider, id } : null;
+}
+
+/** Resolve a "provider/id" spec against the registry. Null = unknown model. */
+export function resolveModel(registry: ModelRegistryLike, spec: string): { model: unknown; canonical: string } | null {
+	const parsed = parseModelSpec(spec);
+	if (!parsed) return null;
+	const model = registry.find(parsed.provider, parsed.id);
+	return model ? { model, canonical: `${parsed.provider}/${parsed.id}` } : null;
 }
 
 function sanitizeTasks(raw: unknown): SwarmTaskInput[] {
@@ -63,8 +89,9 @@ export async function decomposeGoal(
 	ctx: DecomposeCtx,
 	goal: string,
 	repoContext: string,
+	plannerModel?: unknown,
 ): Promise<{ tasks: SwarmTaskInput[]; fallback: boolean; rawReply?: string }> {
-	const model = ctx.model;
+	const model = plannerModel ?? ctx.model;
 	if (!model) return { tasks: [{ title: goal.slice(0, 120), detail: goal }], fallback: true };
 
 	try {

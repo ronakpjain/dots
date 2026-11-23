@@ -23,7 +23,7 @@ import {
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildBriefingHeader, buildTaskPrompt, FIXER_SUFFIX, WORKER_SYSTEM_PROMPT } from "./briefing.ts";
-import { decomposeGoal, remapDependencies, type DecomposeCtx } from "./decompose.ts";
+import { decomposeGoal, remapDependencies, resolveModel, type DecomposeCtx } from "./decompose.ts";
 import { createWorktrees, detectGit, readConventions, removeWorktree, repoMap, taskLogPath, worktreeDiff } from "./git.ts";
 import { mergeTasks, verifyWorktree } from "./merge.ts";
 import { initRunDir, listRuns, loadState, runDir, saveState } from "./state.ts";
@@ -52,6 +52,8 @@ import { digestOutput, mapWithConcurrencyLimit, runWorker } from "./worker.ts";
 interface SwarmRequest {
 	goal: string;
 	tasks?: SwarmTaskInput[];
+	workerModel?: string;
+	plannerModel?: string;
 	maxWorkers: number;
 	sequential: boolean;
 	useWorktrees: boolean;
@@ -145,6 +147,43 @@ async function runSwarm(
 		? await Promise.all([repoMap(pi.exec, dctx.cwd, git.root!), readConventions(pi.exec, git.root!)])
 		: ["(worktrees disabled — no repo map)", "(no conventions lookup without a repo)"];
 
+	// -- model selection --------------------------------------------------------
+	// Fail fast on unknown models: a bad worker model would otherwise surface as
+	// N identical subprocess failures, and a bad planner model as a silent fallback.
+	const failModels = async (report: string) => {
+		state.status = "failed";
+		state.mergeReport = report;
+		await saveState(dctx.cwd, state);
+		return { report: `Swarm ${runId} failed: ${report}`, state, isError: true };
+	};
+	const checkAuth = (label: string, model: unknown, canonical: string): string | null => {
+		try {
+			if (dctx.modelRegistry.hasConfiguredAuth && !dctx.modelRegistry.hasConfiguredAuth(model)) {
+				return `no API key configured for ${label} model ${canonical}`;
+			}
+		} catch {
+			/* auth check is best-effort; the call itself will report */
+		}
+		return null;
+	};
+	let planner: { model: unknown; canonical: string } | null = null;
+	if (req.plannerModel) {
+		planner = resolveModel(dctx.modelRegistry, req.plannerModel);
+		if (!planner) return failModels(`unknown planner model "${req.plannerModel}" — use provider/id format, e.g. openai/gpt-6-luna`);
+		const authErr = checkAuth("planner", planner.model, planner.canonical);
+		if (authErr) return failModels(authErr);
+		notes.push(`planner model: ${planner.canonical}`);
+	}
+	let workerModelArg: string | undefined;
+	if (req.workerModel) {
+		const resolved = resolveModel(dctx.modelRegistry, req.workerModel);
+		if (!resolved) return failModels(`unknown worker model "${req.workerModel}" — use provider/id format, e.g. openai/gpt-6-luna`);
+		const authErr = checkAuth("worker", resolved.model, resolved.canonical);
+		if (authErr) return failModels(authErr);
+		workerModelArg = resolved.canonical;
+		notes.push(`worker model: ${workerModelArg}`);
+	}
+
 	// -- decomposition -------------------------------------------------------
 	let tasks: SwarmTask[];
 	let fallbackNote = "";
@@ -153,7 +192,7 @@ async function runSwarm(
 		notes.push(`${tasks.length} caller-supplied tasks (no planner pass)`);
 	} else {
 		const repoContext = `${map.slice(0, 4000)}\n\n${conventions.slice(0, 1500)}`;
-		const { tasks: inputs, fallback, rawReply } = await decomposeGoal(dctx, req.goal, repoContext);
+		const { tasks: inputs, fallback, rawReply } = await decomposeGoal(dctx, req.goal, repoContext, planner?.model);
 		tasks = normalizeTasks(inputs);
 		if (fallback) {
 			fallbackNote = rawReply ?? "planner fallback";
@@ -188,7 +227,7 @@ async function runSwarm(
 
 	const waves = groupWaves(tasks);
 	const concurrency = req.sequential ? 1 : Math.max(1, Math.min(req.maxWorkers, MAX_WORKERS));
-	const dispatchModel = dctx.model ? `${dctx.model.provider}/${dctx.model.id}` : undefined;
+	const dispatchModel = workerModelArg ?? (dctx.model ? `${dctx.model.provider}/${dctx.model.id}` : undefined);
 
 	if (req.dryRun) {
 		state.status = "done";
@@ -460,6 +499,8 @@ const SwarmParams = Type.Object({
 	verify: Type.Optional(Type.String({ description: "Shell command run in each worktree before merge (e.g. npm test)" })),
 	review: Type.Optional(Type.Boolean({ description: "Reviewer pass over the merged result. Default: false" })),
 	timeoutMinutes: Type.Optional(Type.Number({ description: "Per-worker timeout in minutes, max 60. Default: 15" })),
+	workerModel: Type.Optional(Type.String({ description: "Model for worker subagents as provider/id (e.g. openai/gpt-6-luna). Default: inherit the current session model" })),
+	plannerModel: Type.Optional(Type.String({ description: "Model for the decomposition/planner call as provider/id. Default: current session model" })),
 	keepWorktrees: Type.Optional(Type.Boolean({ description: "Keep worktrees after merge. Default: false" })),
 	dryRun: Type.Optional(Type.Boolean({ description: "Plan only: decompose and show waves without spawning workers" })),
 });
@@ -473,6 +514,8 @@ function paramsToRequest(params: {
 	verify?: string;
 	review?: boolean;
 	timeoutMinutes?: number;
+	workerModel?: string;
+	plannerModel?: string;
 	keepWorktrees?: boolean;
 	dryRun?: boolean;
 }): SwarmRequest {
@@ -485,6 +528,8 @@ function paramsToRequest(params: {
 		verify: params.verify?.trim() || undefined,
 		review: params.review ?? false,
 		timeoutMinutes: Math.max(1, Math.min(params.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES, MAX_TIMEOUT_MINUTES)),
+		workerModel: params.workerModel?.trim() || undefined,
+		plannerModel: params.plannerModel?.trim() || undefined,
 		keepWorktrees: params.keepWorktrees ?? false,
 		dryRun: params.dryRun ?? false,
 		taskBudgetChars: DEFAULT_TASK_BUDGET_CHARS,
@@ -549,6 +594,8 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 		renderCall(args, theme) {
 			let text = `${theme.fg("toolTitle", theme.bold("swarm"))} ${theme.fg("accent", String(args.goal ?? "").slice(0, 80))}`;
 			const flags: string[] = [];
+			if (args.workerModel) flags.push(`workers: ${args.workerModel}`);
+			if (args.plannerModel) flags.push(`planner: ${args.plannerModel}`);
 			if (args.sequential) flags.push("sequential");
 			if (args.useWorktrees === false) flags.push("no-worktree");
 			if (args.dryRun) flags.push("dry-run");
@@ -694,15 +741,15 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 
 	// -- slash commands --------------------------------------------------------
 	pi.registerCommand("swarm", {
-		description: "Fan out a goal to parallel subagents (git worktrees). /swarm [--workers N] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>",
+		description: "Fan out a goal to parallel subagents (git worktrees). /swarm [--workers N] [--model P/M] [--planner-model P/M] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>",
 		handler: async (args, ctx) => {
 			const { flags, rest } = parseSwarmArgs(args);
 			if (!rest.trim()) {
-				ctx.ui.notify("Usage: /swarm [--workers N] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>", "warning");
+				ctx.ui.notify("Usage: /swarm [--workers N] [--model P/M] [--planner-model P/M] [--sequential] [--no-worktree] [--verify CMD] [--review] [--dry-run] <goal>", "warning");
 				return;
 			}
-			if (!ctx.model) {
-				ctx.ui.notify("No model selected — cannot plan the swarm.", "error");
+			if (!ctx.model && !flags.plannerModel) {
+				ctx.ui.notify("No model selected — cannot plan the swarm (or pass --planner-model provider/id).", "error");
 				return;
 			}
 			if (flags.worktrees && ctx.hasUI) {
@@ -727,6 +774,8 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 					useWorktrees: flags.worktrees,
 					verify: flags.verify,
 					review: flags.review,
+					workerModel: flags.model,
+					plannerModel: flags.plannerModel,
 					timeoutMinutes: flags.timeout,
 					keepWorktrees: false,
 					dryRun: flags.dryRun,
@@ -832,10 +881,10 @@ export default function swarmExtension(pi: ExtensionAPI): void {
 // ---------------------------------------------------------------------------
 
 function parseSwarmArgs(args: string): {
-	flags: { workers: number; sequential: boolean; worktrees: boolean; verify?: string; review: boolean; dryRun: boolean; timeout: number };
+	flags: { workers: number; sequential: boolean; worktrees: boolean; verify?: string; review: boolean; dryRun: boolean; timeout: number; model?: string; plannerModel?: string };
 	rest: string;
 } {
-	const flags = { workers: DEFAULT_WORKERS, sequential: false, worktrees: true, verify: undefined as string | undefined, review: false, dryRun: false, timeout: DEFAULT_TIMEOUT_MINUTES };
+	const flags = { workers: DEFAULT_WORKERS, sequential: false, worktrees: true, verify: undefined as string | undefined, review: false, dryRun: false, timeout: DEFAULT_TIMEOUT_MINUTES, model: undefined as string | undefined, plannerModel: undefined as string | undefined };
 	const tokens = args.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
 	const rest: string[] = [];
 	const unquote = (s: string) => s.replace(/^["']|["']$/g, "");
@@ -855,6 +904,10 @@ function parseSwarmArgs(args: string): {
 			if (Number.isFinite(n)) flags.timeout = Math.max(1, Math.min(n, MAX_TIMEOUT_MINUTES));
 		} else if (/^--verify(=|\s|$)/.test(tok)) {
 			flags.verify = tok.includes("=") ? tok.split("=").slice(1).join("=") : unquote(tokens[++i] ?? "");
+		} else if (/^--model(=|\s|$)/.test(tok)) {
+			flags.model = tok.includes("=") ? tok.split("=").slice(1).join("=") : unquote(tokens[++i] ?? "");
+		} else if (/^--planner-model(=|\s|$)/.test(tok)) {
+			flags.plannerModel = tok.includes("=") ? tok.split("=").slice(1).join("=") : unquote(tokens[++i] ?? "");
 		} else {
 			rest.push(tok);
 		}
