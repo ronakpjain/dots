@@ -53,6 +53,7 @@ table.insert(theta.config.layout, 4, {
 	val = {
 		notes_status,
 		dashboard.button("SPC n R", "Review notes", "<cmd>Notes review<CR>"),
+		dashboard.button("SPC n S", "Ask Pi what to do next", "<cmd>Notes suggest<CR>"),
 		{ type = "padding", val = 1 },
 	},
 })

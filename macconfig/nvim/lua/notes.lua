@@ -336,6 +336,11 @@ local actions = {
 			end)
 		end)
 	end,
+	suggest = function()
+		M.review_summary(function(summary)
+			require("notes_suggest").run(vault, summary)
+		end)
+	end,
 	inbox = function()
 		edit(vim.fs.joinpath(vault, "Inbox.md"))
 	end,
@@ -436,6 +441,7 @@ function M.setup()
 		k = "pick-time",
 		w = "week",
 		R = "review",
+		S = "suggest",
 		i = "inbox",
 		t = "tasks",
 		T = "task",
