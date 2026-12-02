@@ -240,6 +240,10 @@ local function backlinks()
 	end, buf)
 end
 
+local function open_tasks()
+	vim.cmd.buffer(vim.fn.bufadd(vim.fs.joinpath(vault, "Tasks.md")))
+end
+
 local actions = {
 	home = function()
 		edit(vim.fs.joinpath(vault, "Home.md"))
@@ -256,8 +260,15 @@ local actions = {
 	inbox = function()
 		edit(vim.fs.joinpath(vault, "Inbox.md"))
 	end,
-	tasks = function()
-		edit(vim.fs.joinpath(vault, "Tasks.md"))
+	tasks = open_tasks,
+	task = function()
+		open_tasks()
+		require("notes_tasks").start()
+	end,
+	due = function()
+		if current_note() then
+			require("notes_tasks").set_due()
+		end
 	end,
 	capture = capture,
 	new = function()
@@ -304,13 +315,7 @@ local actions = {
 		})
 	end,
 	pending = function()
-		require("telescope.builtin").grep_string({
-			cwd = vault,
-			additional_args = markdown_args,
-			search = [[^\s*(?:[-+*]|\d+[.)])\s+\[ \]\s+\S]],
-			use_regex = true,
-			prompt_title = "Unchecked tasks",
-		})
+		require("notes_tasks").pending(vault, markdown_args)
 	end,
 }
 
@@ -351,6 +356,8 @@ function M.setup()
 		w = "week",
 		i = "inbox",
 		t = "tasks",
+		T = "task",
+		D = "due",
 		c = "capture",
 		n = "new",
 		o = "topic",
