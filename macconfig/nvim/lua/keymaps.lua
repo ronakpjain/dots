@@ -145,7 +145,3 @@ end, { desc = "LSP: Toggle inlay hints" })
 
 -- Jump
 vim.keymap.set({ "n", "x", "o" }, "<leader>s", require("jump").start, {})
-
--- pi-nvim
-vim.keymap.set("n", "<leader>ai", ":Pi<CR>", { silent = true, desc = "Send to pi" })
-vim.keymap.set("v", "<leader>ai", ":Pi<CR>", { silent = true, desc = "Send selection to pi" })

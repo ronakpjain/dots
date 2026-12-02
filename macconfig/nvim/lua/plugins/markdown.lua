@@ -7,7 +7,7 @@ vim.pack.add({
 }, { confirm = false, load = true })
 
 require("render-markdown").setup({
-	file_types = { "markdown", "pi" },
+	file_types = { "markdown" },
 })
 require("mdmath").setup({
 	filetypes = { "markdown", "cpp", "c" },

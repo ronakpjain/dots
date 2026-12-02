@@ -197,7 +197,7 @@ Text Editor of choice
     - [render-markdown](https://github.com/MeanderingProgrammer/render-markdown.nvim) - Rendered Markdown previews
     - [mdmath](https://github.com/ronakpjain/mdmath.nvim) - LaTeX math rendering
     - [markdown-plus](https://github.com/yousefhadder/markdown-plus.nvim) - Markdown utilities
-    - [pi-nvim](https://github.com/carderne/pi-nvim) - Pi coding-agent integration
+    - macOS notes can use headless Pi for optional Markdown cleanup (`:Notes clean`)
 - **Treesitter**
     - [nvim-treesitter](https://github.com/nvim-treesitter/nvim-treesitter) - Syntax highlighting & parsing
 - **Misc**
