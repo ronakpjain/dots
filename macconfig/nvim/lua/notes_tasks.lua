@@ -122,7 +122,7 @@ function M.set_due()
 	end)
 end
 
-function M.pending(vault, markdown_args)
+function M.select_open(vault, markdown_args, opts, on_choice)
 	if vim.fn.executable("rg") == 0 then
 		vim.notify("Install ripgrep to look up open tasks across your notes.", vim.log.levels.WARN)
 		return
@@ -155,6 +155,10 @@ function M.pending(vault, markdown_args)
 					end
 				end
 			end
+		end
+
+		if opts.exclude then
+			files[opts.exclude] = nil
 		end
 
 		local tasks = {}
@@ -197,7 +201,7 @@ function M.pending(vault, markdown_args)
 		end)
 		local today = os.date(date_format)
 		vim.ui.select(tasks, {
-			prompt = "Open tasks (earliest due first)",
+			prompt = opts.prompt,
 			format_item = function(task)
 				local status = "No due date"
 				if task.date then
@@ -208,13 +212,19 @@ function M.pending(vault, markdown_args)
 			end,
 		}, function(task)
 			if task then
-				vim.cmd.buffer(vim.fn.bufadd(vim.fs.joinpath(vault, task.name)))
-				local row = math.min(task.row, vim.api.nvim_buf_line_count(0))
-				vim.api.nvim_win_set_cursor(0, { row, 0 })
+				on_choice(task)
 			end
 		end)
 	end
 	vim.system(command, { cwd = vault }, vim.schedule_wrap(on_scan))
+end
+
+function M.pending(vault, markdown_args)
+	M.select_open(vault, markdown_args, { prompt = "Open tasks (earliest due first)" }, function(task)
+		vim.cmd.buffer(vim.fn.bufadd(vim.fs.joinpath(vault, task.name)))
+		local row = math.min(task.row, vim.api.nvim_buf_line_count(0))
+		vim.api.nvim_win_set_cursor(0, { row, 0 })
+	end)
 end
 
 return M

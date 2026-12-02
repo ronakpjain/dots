@@ -1,5 +1,6 @@
 local M = {}
 local vault = vim.fs.abspath(vim.env.NOTES_DIR or "~/notes")
+vault = vim.uv.fs_realpath(vault) or vault
 local markdown_args = { "--glob=*.md", "--glob=!/templates/**" }
 local private_dir, private_file = 448, 384 -- 0700 and 0600 in octal.
 
@@ -34,9 +35,13 @@ local function write_templated_note(path, template, fields)
 	end
 end
 
+local function dated_path(kind, date)
+	return vim.fs.joinpath(vault, kind, date .. ".md")
+end
+
 local function dated_note(kind, time)
 	local date = os.date("%Y-%m-%d", time)
-	local path = vim.fs.joinpath(vault, kind, date .. ".md")
+	local path = dated_path(kind, date)
 	write_templated_note(path, kind, { date = date })
 	edit(path)
 end
@@ -244,12 +249,45 @@ local function open_tasks()
 	vim.cmd.buffer(vim.fn.bufadd(vim.fs.joinpath(vault, "Tasks.md")))
 end
 
+local function today_note()
+	local path = dated_path("daily", os.date("%Y-%m-%d"))
+	if vim.api.nvim_buf_get_name(0) == path then
+		return path
+	end
+	vim.notify("Open today's note with :Notes today first.", vim.log.levels.INFO)
+end
+
+local function copy_pick(text)
+	local clipboard = vim.opt.clipboard:get()
+	local register = vim.tbl_contains(clipboard, "unnamedplus") and "+"
+		or vim.tbl_contains(clipboard, "unnamed") and "*"
+		or '"'
+	vim.fn.setreg(register, text, "v")
+	vim.notify("Ready to paste with p.")
+end
+
 local actions = {
 	home = function()
 		edit(vim.fs.joinpath(vault, "Home.md"))
 	end,
 	today = function()
 		dated_note("daily", os.time())
+	end,
+	["pick-task"] = function()
+		local path = today_note()
+		if path then
+			require("notes_tasks").select_open(vault, markdown_args, {
+				prompt = "Pick a task for today's priorities",
+				exclude = vim.fs.relpath(vault, path),
+			}, function(task)
+				copy_pick(markdown_link(task.text, "../" .. task.name))
+			end)
+		end
+	end,
+	["pick-time"] = function()
+		if today_note() then
+			require("notes_time").pick(vim.api.nvim_get_current_buf())
+		end
 	end,
 	week = function()
 		local monday = os.date("*t")
@@ -353,6 +391,8 @@ function M.setup()
 	local keys = {
 		h = "home",
 		d = "today",
+		P = "pick-task",
+		k = "pick-time",
 		w = "week",
 		i = "inbox",
 		t = "tasks",
