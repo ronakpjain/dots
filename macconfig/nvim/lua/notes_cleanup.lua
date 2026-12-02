@@ -85,8 +85,7 @@ local function review(note, original, proposed)
 	local function close()
 		vim.api.nvim_buf_delete(preview, { force = true })
 	end
-	vim.keymap.set("n", "q", close, { buffer = preview, desc = "Discard Pi proposal" })
-	vim.keymap.set("n", "<CR>", function()
+	require("keymaps").notes_cleanup_preview(preview, close, function()
 		if not can_apply(note) then
 			close()
 			vim.notify("The note changed or can't be edited. Run cleanup again.", vim.log.levels.WARN)
@@ -95,7 +94,7 @@ local function review(note, original, proposed)
 		local revised = vim.split(proposed, "\n", { plain = true })
 		vim.api.nvim_buf_set_lines(note.buf, note.first, note.last, false, revised)
 		close()
-	end, { buffer = preview, desc = "Apply Pi proposal" })
+	end)
 
 	local focus = vim.api.nvim_get_current_buf() == note.buf
 	local win = vim.api.nvim_open_win(preview, focus, { split = "below", win = -1 })

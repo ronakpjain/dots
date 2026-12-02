@@ -83,24 +83,28 @@ local function select_slot(title, blocks, choices, initial, on_choice, on_overri
 	vim.api.nvim_win_set_cursor(win, { initial / step + 1, 1 })
 	vim.cmd("normal! zz")
 
-	local opts = { buffer = calendar, nowait = true, silent = true }
-	vim.keymap.set("n", { "<Esc>", "q" }, function()
+	local function close()
 		vim.api.nvim_win_close(win, true)
-	end, opts)
-	vim.keymap.set("n", "<CR>", function()
-		local time = (vim.api.nvim_win_get_cursor(win)[1] - 1) * step
+	end
+	local function selected_time()
+		return (vim.api.nvim_win_get_cursor(win)[1] - 1) * step
+	end
+	local function select_time()
+		local time = selected_time()
 		if choices[time] then
-			vim.api.nvim_win_close(win, true)
+			close()
 			on_choice(time)
 		end
-	end, opts)
-	if on_override then
-		vim.keymap.set("n", "o", function()
-			local time = (vim.api.nvim_win_get_cursor(win)[1] - 1) * step
-			vim.api.nvim_win_close(win, true)
-			on_override(time)
-		end, opts)
 	end
+	local override
+	if on_override then
+		override = function()
+			local time = selected_time()
+			close()
+			on_override(time)
+		end
+	end
+	require("keymaps").notes_time_picker(calendar, close, select_time, override)
 end
 
 local function end_limit(start, blocks)

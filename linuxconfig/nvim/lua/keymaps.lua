@@ -109,8 +109,9 @@ function M.setup()
 				end
 				return true
 			end,
-			attach_mappings = function()
+			attach_mappings = function(_, map)
 				actions.select_default:replace(actions.close)
+				map({ "i", "n" }, "<CR>", actions.select_default, { desc = "Close keymap reference" })
 				return true
 			end,
 		}))

@@ -171,17 +171,7 @@ local function insert_link(new_topic)
 	end
 	find_notes({
 		prompt_title = "Link to a note",
-		attach_mappings = function(prompt_buf)
-			local telescope_actions = require("telescope.actions")
-			telescope_actions.select_default:replace(function()
-				local entry = require("telescope.actions.state").get_selected_entry()
-				telescope_actions.close(prompt_buf)
-				if entry then
-					link_target(entry.value)
-				end
-			end)
-			return true
-		end,
+		attach_mappings = require("keymaps").notes_link_picker(link_target),
 	})
 end
 
@@ -433,41 +423,6 @@ function M.setup()
 			end, names)
 		end,
 	})
-
-	local keys = {
-		h = "home",
-		d = "today",
-		P = "pick-task",
-		k = "pick-time",
-		w = "week",
-		R = "review",
-		S = "suggest",
-		i = "inbox",
-		t = "tasks",
-		T = "task",
-		D = "due",
-		c = "capture",
-		n = "new",
-		o = "topic",
-		l = "link",
-		L = "link-new",
-		b = "backlinks",
-		a = "clean",
-		m = "model",
-		f = "files",
-		r = "recent",
-		s = "search",
-		p = "pending",
-	}
-	for key, action in pairs(keys) do
-		vim.keymap.set("n", "<leader>n" .. key, "<Cmd>Notes " .. action .. "<CR>", { desc = "Notes: " .. action })
-	end
-	vim.keymap.set(
-		"x",
-		"<leader>na",
-		":Notes clean<CR>",
-		{ silent = true, desc = "Notes: Clean selected lines with Pi" }
-	)
 
 	local group = vim.api.nvim_create_augroup("PersonalNotes", { clear = true })
 	vim.api.nvim_create_autocmd("FocusGained", {
