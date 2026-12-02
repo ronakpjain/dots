@@ -375,6 +375,15 @@ function M.setup()
 	)
 
 	local group = vim.api.nvim_create_augroup("PersonalNotes", { clear = true })
+	vim.api.nvim_create_autocmd("FocusGained", {
+		group = group,
+		callback = function()
+			local inbox = vim.fn.bufnr(vim.fs.joinpath(vault, "Inbox.md"))
+			if inbox > 0 and vim.api.nvim_buf_is_loaded(inbox) then
+				vim.cmd.checktime(inbox)
+			end
+		end,
+	})
 	vim.api.nvim_create_autocmd({ "BufReadPre", "BufNewFile" }, {
 		group = group,
 		pattern = "*.md",
