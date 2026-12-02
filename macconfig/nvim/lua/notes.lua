@@ -237,6 +237,11 @@ local actions = {
 	end,
 	link = insert_link,
 	backlinks = backlinks,
+	clean = function(range)
+		if current_note() then
+			require("notes_cleanup").run(vault, range)
+		end
+	end,
 	files = function()
 		find_notes("Note files")
 	end,
@@ -258,7 +263,7 @@ local actions = {
 	end,
 }
 
-function M.run(action)
+function M.run(action, range)
 	action = (not action or action == "") and "today" or action
 	local run = actions[action]
 	if not run then
@@ -267,16 +272,20 @@ function M.run(action)
 	if vim.fn.isdirectory(vault) == 0 then
 		error("Notes vault not found: " .. vault, 0)
 	end
-	run()
+	if range and action ~= "clean" then
+		error("Only :Notes clean accepts a line range.", 0)
+	end
+	run(range)
 end
 
 function M.setup()
 	local names = vim.tbl_keys(actions)
 	table.sort(names)
 	vim.api.nvim_create_user_command("Notes", function(opts)
-		M.run(opts.args)
+		M.run(opts.args, opts.range > 0 and opts or nil)
 	end, {
 		nargs = "?",
+		range = true,
 		desc = "Open today's note or run a notes action",
 		complete = function(lead)
 			return vim.tbl_filter(function(name)
@@ -296,6 +305,7 @@ function M.setup()
 		o = "topic",
 		l = "link",
 		b = "backlinks",
+		a = "clean",
 		f = "files",
 		s = "search",
 		p = "pending",
@@ -303,6 +313,12 @@ function M.setup()
 	for key, action in pairs(keys) do
 		vim.keymap.set("n", "<leader>n" .. key, "<Cmd>Notes " .. action .. "<CR>", { desc = "Notes: " .. action })
 	end
+	vim.keymap.set(
+		"x",
+		"<leader>na",
+		":Notes clean<CR>",
+		{ silent = true, desc = "Notes: Clean selected lines with Pi" }
+	)
 
 	vim.api.nvim_create_autocmd("BufWinEnter", {
 		group = vim.api.nvim_create_augroup("PersonalNotes", { clear = true }),
