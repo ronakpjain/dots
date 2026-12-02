@@ -3,10 +3,6 @@ macconfig/nvim/nvim-pack-lock.json
 linuxconfig/nvim/nvim-pack-lock.json
 macconfig/kitty/kitty.conf.bak
 vim/plugged
-pi/agent/auth.json
-pi/agent/sessions
 __pycache__/
 *.pyc
 node_modules/
-pi/agent/state
-pi/agent/models.json
