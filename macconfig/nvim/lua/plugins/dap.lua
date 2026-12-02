@@ -146,12 +146,7 @@ local function map_bottom_buffer(bufnr)
 		return
 	end
 	bottom_tabs.mapped[bufnr] = true
-	vim.keymap.set("n", "<Tab>", function()
-		bottom_tabs.select(bottom_tabs.index + 1)
-	end, { buffer = bufnr, nowait = true, silent = true, desc = "Debug: Next bottom pane" })
-	vim.keymap.set("n", "<S-Tab>", function()
-		bottom_tabs.select(bottom_tabs.index - 1)
-	end, { buffer = bufnr, nowait = true, silent = true, desc = "Debug: Previous bottom pane" })
+	require("keymaps").dap_bottom_buffer(bufnr, bottom_tabs.next, bottom_tabs.previous)
 end
 
 function bottom_tabs.buffer()
@@ -228,13 +223,6 @@ dapui.setup({
 	},
 })
 
-vim.keymap.set("n", "<leader>bn", bottom_tabs.next, { desc = "Debug: Next bottom pane" })
-vim.keymap.set("n", "<leader>bN", bottom_tabs.previous, { desc = "Debug: Previous bottom pane" })
-for index, item in ipairs(bottom_tabs.items) do
-	vim.keymap.set("n", "<leader>b" .. index, function()
-		bottom_tabs.select(index)
-	end, { desc = "Debug: Show " .. item.label })
-end
 vim.api.nvim_create_user_command("CortexDebugBottomNext", bottom_tabs.next, {})
 vim.api.nvim_create_user_command("CortexDebugBottomPrevious", bottom_tabs.previous, {})
 for index, item in ipairs(bottom_tabs.items) do
@@ -242,31 +230,6 @@ for index, item in ipairs(bottom_tabs.items) do
 		bottom_tabs.select(index)
 	end, {})
 end
-
--- Explicitly focus DAP-UI panes on a mouse click. This complements the
--- element-specific click actions supplied by cortex.nvim.
-local dapui_mouse_group = vim.api.nvim_create_augroup("CortexDapUiMouse", { clear = true })
-vim.api.nvim_create_autocmd("FileType", {
-	group = dapui_mouse_group,
-	pattern = { "dapui_*", "dap-repl" },
-	callback = function(args)
-		vim.keymap.set("n", "<LeftMouse>", function()
-			local position = vim.fn.getmousepos()
-			local winid = tonumber(position.winid)
-			if winid and winid > 0 and vim.api.nvim_win_is_valid(winid) then
-				vim.api.nvim_set_current_win(winid)
-				local line = tonumber(position.line)
-				if line and line > 0 then
-					pcall(
-						vim.api.nvim_win_set_cursor,
-						winid,
-						{ line, math.max(0, (tonumber(position.column) or 1) - 1) }
-					)
-				end
-			end
-		end, { buffer = args.buf, nowait = true, silent = true })
-	end,
-})
 
 -- nvim-dap-ui has no close event. Wrap its public lifecycle functions so
 -- Cortex windows follow the UI when it is closed manually as well as when a

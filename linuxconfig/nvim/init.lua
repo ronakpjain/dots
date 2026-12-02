@@ -1,3 +1,4 @@
+local keymaps = require("keymaps")
 require("plugins")
 require("basic")
-require("keymaps")
+keymaps.setup()

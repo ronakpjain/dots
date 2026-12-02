@@ -11,5 +11,5 @@ end
 
 local ok, render_html = pcall(require, "render-html")
 if ok then
-	render_html.setup({ keymap = "<CR>" })
+	render_html.setup({ keymap = require("keymaps").render_html_key })
 end

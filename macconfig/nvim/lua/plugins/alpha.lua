@@ -5,7 +5,7 @@ vim.pack.add({
 }, { confirm = false, load = true })
 
 local theta = require("alpha.themes.theta")
-local dashboard = require("alpha.themes.dashboard")
+local keymaps = require("keymaps")
 theta.header.val = {
 			[[ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿ ]],
 			[[ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇⠀⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿ ]],
@@ -35,28 +35,16 @@ theta.header.opts = { hl = "HeaderGroup", position = "center" }
 theta.buttons.val = {
 	{ type = "text", val = "Quick links", opts = { hl = "SpecialComment", position = "center" } },
 	{ type = "padding", val = 1 },
-	dashboard.button("e", "  New file", "<cmd>ene<CR>"),
-	dashboard.button("SPC f f", "󰈞  Find file"),
-	dashboard.button("SPC f g", "󰊄  Live grep"),
-	dashboard.button("SPC n d", "󰃭  Today's note", "<cmd>Notes today<CR>"),
-	dashboard.button("g", "  Git", "<cmd>Neogit<CR>"),
-	dashboard.button("u", "  Update plugins", "<cmd>lua vim.pack.update()<CR>"),
-	dashboard.button("q", "󰅚  Quit", "<cmd>qa<CR>"),
 }
+vim.list_extend(theta.buttons.val, keymaps.dashboard_buttons())
 local notes_status = {
 	type = "text",
 	val = "Notes · Checking for updates…",
 	opts = { hl = "SpecialComment", position = "center" },
 }
-table.insert(theta.config.layout, 4, {
-	type = "group",
-	val = {
-		notes_status,
-		dashboard.button("SPC n R", "Review notes", "<cmd>Notes review<CR>"),
-		dashboard.button("SPC n S", "Ask Pi what to do next", "<cmd>Notes suggest<CR>"),
-		{ type = "padding", val = 1 },
-	},
-})
+local notes_section = vim.list_extend({ notes_status }, keymaps.dashboard_notes_buttons())
+notes_section[#notes_section + 1] = { type = "padding", val = 1 }
+table.insert(theta.config.layout, 4, { type = "group", val = notes_section })
 
 local alpha = require("alpha")
 alpha.setup(theta.config)

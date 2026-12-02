@@ -5,7 +5,6 @@ vim.pack.add({
 }, { confirm = false, load = true })
 
 local theta = require("alpha.themes.theta")
-local dashboard = require("alpha.themes.dashboard")
 theta.header.val = {
 			[[ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿ ]],
 			[[ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇⠀⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿ ]],
@@ -35,11 +34,6 @@ theta.header.opts = { hl = "HeaderGroup", position = "center" }
 theta.buttons.val = {
 	{ type = "text", val = "Quick links", opts = { hl = "SpecialComment", position = "center" } },
 	{ type = "padding", val = 1 },
-	dashboard.button("e", "  New file", "<cmd>ene<CR>"),
-	dashboard.button("SPC f f", "󰈞  Find file"),
-	dashboard.button("SPC f g", "󰊄  Live grep"),
-	dashboard.button("g", "  Git", "<cmd>Neogit<CR>"),
-	dashboard.button("u", "  Update plugins", "<cmd>lua vim.pack.update()<CR>"),
-	dashboard.button("q", "󰅚  Quit", "<cmd>qa<CR>"),
 }
+vim.list_extend(theta.buttons.val, require("keymaps").dashboard_buttons())
 require("alpha").setup(theta.config)
