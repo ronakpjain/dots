@@ -38,6 +38,7 @@ theta.buttons.val = {
 	dashboard.button("e", "  New file", "<cmd>ene<CR>"),
 	dashboard.button("SPC f f", "󰈞  Find file"),
 	dashboard.button("SPC f g", "󰊄  Live grep"),
+	dashboard.button("SPC n d", "󰃭  Today's note", "<cmd>Notes today<CR>"),
 	dashboard.button("g", "  Git", "<cmd>Neogit<CR>"),
 	dashboard.button("u", "  Update plugins", "<cmd>lua vim.pack.update()<CR>"),
 	dashboard.button("q", "󰅚  Quit", "<cmd>qa<CR>"),

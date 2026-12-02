@@ -1,0 +1,319 @@
+local M = {}
+local vault = vim.fs.abspath(vim.env.NOTES_DIR or "~/notes")
+local markdown_args = { "--glob=*.md", "--glob=!/templates/**" }
+local private_dir, private_file = 448, 384 -- 0700 and 0600 in octal.
+
+local function edit(path)
+	vim.cmd.edit(vim.fn.fnameescape(path))
+end
+
+local function create_note(path, lines)
+	vim.fn.mkdir(vim.fs.dirname(path), "p", private_dir)
+	-- A second Neovim instance must never overwrite a note that was just created.
+	local fd, err, code = vim.uv.fs_open(path, "wx", private_file)
+	if code == "EEXIST" then
+		return
+	end
+	assert(fd, err)
+	local content = table.concat(lines, "\n") .. "\n"
+	local written, write_err = vim.uv.fs_write(fd, content, 0)
+	local closed, close_err = vim.uv.fs_close(fd)
+	if written ~= #content or not closed then
+		vim.uv.fs_unlink(path)
+		error(write_err or close_err or ("Could not write all of " .. path), 0)
+	end
+end
+
+local function templated_note(path, template, fields)
+	if not vim.uv.fs_stat(path) then
+		local lines = vim.fn.readfile(vim.fs.joinpath(vault, "templates", template .. ".md"))
+		for i, line in ipairs(lines) do
+			lines[i] = line:gsub("{{(%a+)}}", fields)
+		end
+		create_note(path, lines)
+	end
+	edit(path)
+end
+
+local function dated_note(kind, time)
+	local date = os.date("%Y-%m-%d", time)
+	templated_note(vim.fs.joinpath(vault, kind, date .. ".md"), kind, { date = date })
+end
+
+local function capture()
+	vim.ui.input({ prompt = "Capture to inbox: " }, function(text)
+		text = vim.trim((text or ""):gsub("[\r\n]+", " "))
+		if text == "" then
+			return
+		end
+		local path = vim.fs.joinpath(vault, "Inbox.md")
+		local buf = vim.fn.bufadd(path)
+		if vim.bo[buf].modified then
+			vim.notify("Save Inbox.md before capturing; it has unsaved edits.", vim.log.levels.WARN)
+			return
+		end
+		if not vim.uv.fs_stat(path) then
+			create_note(path, { "# Inbox" })
+		end
+		-- Append to disk so separate Neovim instances can capture without replacing the inbox.
+		assert(vim.fn.writefile({ "", "- " .. text }, path, "a") == 0, "Could not append to Inbox.md")
+		if vim.api.nvim_buf_is_loaded(buf) then
+			vim.cmd.checktime({ args = { tostring(buf) } })
+		end
+		vim.notify("Captured in Inbox.md")
+	end)
+end
+
+local function ask_title(prompt, on_title)
+	vim.ui.input({ prompt = prompt .. ": " }, function(title)
+		title = vim.trim(title or "")
+		if title == "" then
+			return
+		end
+		if title:match("^%.") or title:find("[/\\:%c]") or #title > 240 then
+			vim.notify("Use a title under 241 bytes with no leading dot, slash, or colon.", vim.log.levels.WARN)
+			return
+		end
+		on_title(title)
+	end)
+end
+
+local function current_note()
+	local buf = vim.api.nvim_get_current_buf()
+	local path = vim.api.nvim_buf_get_name(buf)
+	if not vim.startswith(path, vault .. "/") or not vim.endswith(path, ".md") then
+		vim.notify("Open a Markdown note in your vault first.", vim.log.levels.WARN)
+		return
+	end
+	return path
+end
+
+local function markdown_link(label, path)
+	label = label:gsub("[\\%[%]]", "\\%0")
+	path = vim.uri_encode(path, "rfc3986"):gsub("%(", "%%28"):gsub("%)", "%%29")
+	return "[" .. label .. "](" .. path .. ")"
+end
+
+local function find_notes(prompt, attach_mappings)
+	require("telescope.builtin").find_files({
+		cwd = vault,
+		hidden = false,
+		find_command = vim.list_extend({ "rg", "--files" }, markdown_args),
+		prompt_title = prompt,
+		attach_mappings = attach_mappings,
+	})
+end
+
+local function insert_link()
+	local source = current_note()
+	if not source then
+		return
+	end
+	local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+	find_notes("Link to a note", function(prompt_buf)
+		local telescope_actions = require("telescope.actions")
+		telescope_actions.select_default:replace(function()
+			local entry = require("telescope.actions.state").get_selected_entry()
+			telescope_actions.close(prompt_buf)
+			if not entry or not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= buf then
+				return
+			end
+
+			local target = vim.fs.joinpath(vault, entry.value)
+			local target_buf = vim.fn.bufnr(target)
+			local first_line
+			if target_buf ~= -1 and vim.api.nvim_buf_is_loaded(target_buf) then
+				first_line = vim.api.nvim_buf_get_lines(target_buf, 0, 1, false)[1]
+			else
+				first_line = vim.fn.readfile(target, "", 1)[1]
+			end
+			local label = (first_line or ""):match("^#%s+(.+)$") or vim.fs.basename(target):gsub("%.md$", "")
+
+			local dir, prefix = vim.fs.dirname(source), ""
+			local relative = vim.fs.relpath(dir, target)
+			while not relative do
+				dir, prefix = vim.fs.dirname(dir), prefix .. "../"
+				relative = vim.fs.relpath(dir, target)
+			end
+			vim.api.nvim_win_call(win, function()
+				vim.api.nvim_put({ markdown_link(label, prefix .. relative) }, "c", true, true)
+			end)
+		end)
+		return true
+	end)
+end
+
+local function backlinks()
+	local source = current_note()
+	if not source then
+		return
+	end
+	local buf = vim.api.nvim_get_current_buf()
+	local client = vim.lsp.get_clients({ bufnr = buf, name = "marksman" })[1]
+	if not client or not client.initialized then
+		vim.notify("Marksman is not ready for this note yet.", vim.log.levels.INFO)
+		return
+	end
+
+	local title_row
+	for i, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+		if line:match("^#%s+%S") then
+			title_row = i - 1
+			break
+		end
+	end
+	if not title_row then
+		vim.notify("Add a level-one heading (# Title) to look up this note's backlinks.", vim.log.levels.INFO)
+		return
+	end
+
+	client:request("textDocument/references", {
+		textDocument = vim.lsp.util.make_text_document_params(buf),
+		position = { line = title_row, character = 0 },
+		context = { includeDeclaration = false },
+	}, function(err, locations)
+		if vim.api.nvim_get_current_buf() ~= buf then
+			return
+		end
+		if err then
+			vim.notify(err.message, vim.log.levels.WARN)
+			return
+		end
+		local inbound = vim.tbl_filter(function(location)
+			local path = vim.uri_to_fname(location.uri)
+			return path ~= source and not vim.startswith(path, vault .. "/templates/")
+		end, locations or {})
+		if #inbound == 0 then
+			vim.notify("No other notes link here yet.", vim.log.levels.INFO)
+			return
+		end
+
+		local items = vim.lsp.util.locations_to_items(inbound, client.offset_encoding)
+		vim.ui.select(items, {
+			prompt = "Backlinks",
+			format_item = function(item)
+				local file = vim.fs.relpath(vault, item.filename) or item.filename
+				return ("%s:%d  %s"):format(file, item.lnum, vim.trim(item.text))
+			end,
+		}, function(item)
+			if item then
+				vim.lsp.util.show_document(item.user_data, client.offset_encoding, { focus = true })
+			end
+		end)
+	end, buf)
+end
+
+local actions = {
+	home = function()
+		edit(vim.fs.joinpath(vault, "Home.md"))
+	end,
+	today = function()
+		dated_note("daily", os.time())
+	end,
+	week = function()
+		local monday = os.date("*t")
+		monday.day = monday.day - (monday.wday + 5) % 7
+		monday.hour, monday.min, monday.sec, monday.isdst = 12, 0, 0, nil
+		dated_note("weekly", os.time(monday))
+	end,
+	inbox = function()
+		edit(vim.fs.joinpath(vault, "Inbox.md"))
+	end,
+	tasks = function()
+		edit(vim.fs.joinpath(vault, "Tasks.md"))
+	end,
+	capture = capture,
+	new = function()
+		ask_title("Note title", function(title)
+			local path = vim.fs.joinpath(vault, "reference", title .. ".md")
+			create_note(path, { "# " .. title, "" })
+			edit(path)
+		end)
+	end,
+	topic = function()
+		ask_title("Topic title", function(title)
+			templated_note(vim.fs.joinpath(vault, "topics", title .. ".md"), "topic", { title = title })
+		end)
+	end,
+	link = insert_link,
+	backlinks = backlinks,
+	files = function()
+		find_notes("Note files")
+	end,
+	search = function()
+		require("telescope.builtin").live_grep({
+			cwd = vault,
+			additional_args = markdown_args,
+			prompt_title = "Search notes",
+		})
+	end,
+	pending = function()
+		require("telescope.builtin").grep_string({
+			cwd = vault,
+			additional_args = markdown_args,
+			search = [[^\s*(?:[-+*]|\d+[.)])\s+\[ \]\s+\S]],
+			use_regex = true,
+			prompt_title = "Unchecked tasks",
+		})
+	end,
+}
+
+function M.run(action)
+	action = (not action or action == "") and "today" or action
+	local run = actions[action]
+	if not run then
+		error("Unknown notes action: " .. action .. " (try `:Notes home`)", 0)
+	end
+	if vim.fn.isdirectory(vault) == 0 then
+		error("Notes vault not found: " .. vault, 0)
+	end
+	run()
+end
+
+function M.setup()
+	local names = vim.tbl_keys(actions)
+	table.sort(names)
+	vim.api.nvim_create_user_command("Notes", function(opts)
+		M.run(opts.args)
+	end, {
+		nargs = "?",
+		desc = "Open today's note or run a notes action",
+		complete = function(lead)
+			return vim.tbl_filter(function(name)
+				return vim.startswith(name, lead)
+			end, names)
+		end,
+	})
+
+	local keys = {
+		h = "home",
+		d = "today",
+		w = "week",
+		i = "inbox",
+		t = "tasks",
+		c = "capture",
+		n = "new",
+		o = "topic",
+		l = "link",
+		b = "backlinks",
+		f = "files",
+		s = "search",
+		p = "pending",
+	}
+	for key, action in pairs(keys) do
+		vim.keymap.set("n", "<leader>n" .. key, "<Cmd>Notes " .. action .. "<CR>", { desc = "Notes: " .. action })
+	end
+
+	vim.api.nvim_create_autocmd("BufWinEnter", {
+		group = vim.api.nvim_create_augroup("PersonalNotes", { clear = true }),
+		pattern = "*.md",
+		callback = function(args)
+			if vim.startswith(vim.api.nvim_buf_get_name(args.buf), vault .. "/") then
+				vim.opt_local.wrap = true
+				vim.opt_local.linebreak = true
+			end
+		end,
+	})
+end
+
+return M
