@@ -249,8 +249,29 @@ local function open_tasks()
 	vim.cmd.buffer(vim.fn.bufadd(vim.fs.joinpath(vault, "Tasks.md")))
 end
 
+local function today_path()
+	return dated_path("daily", os.date("%Y-%m-%d"))
+end
+
+local function week_start()
+	local monday = os.date("*t")
+	monday.day = monday.day - (monday.wday + 5) % 7
+	monday.hour, monday.min, monday.sec, monday.isdst = 12, 0, 0, nil
+	return os.time(monday)
+end
+
+function M.review_summary(on_result)
+	require("notes_review").collect(
+		vault,
+		markdown_args,
+		today_path(),
+		dated_path("weekly", os.date("%Y-%m-%d", week_start())),
+		on_result
+	)
+end
+
 local function today_note()
-	local path = dated_path("daily", os.date("%Y-%m-%d"))
+	local path = today_path()
 	if vim.api.nvim_buf_get_name(0) == path then
 		return path
 	end
@@ -290,10 +311,30 @@ local actions = {
 		end
 	end,
 	week = function()
-		local monday = os.date("*t")
-		monday.day = monday.day - (monday.wday + 5) % 7
-		monday.hour, monday.min, monday.sec, monday.isdst = 12, 0, 0, nil
-		dated_note("weekly", os.time(monday))
+		dated_note("weekly", week_start())
+	end,
+	review = function()
+		M.review_summary(function(summary)
+			if summary.error or summary.task_error then
+				vim.notify(summary.error or summary.task_error, vim.log.levels.WARN)
+			end
+			if #summary.reminders == 0 then
+				if not summary.error and not summary.task_error then
+					vim.notify("Notes: you're caught up.")
+				end
+				return
+			end
+			vim.ui.select(summary.reminders, {
+				prompt = "Notes: what needs attention?",
+				format_item = function(reminder)
+					return reminder.label
+				end,
+			}, function(reminder)
+				if reminder then
+					M.run(reminder.action)
+				end
+			end)
+		end)
 	end,
 	inbox = function()
 		edit(vim.fs.joinpath(vault, "Inbox.md"))
@@ -394,6 +435,7 @@ function M.setup()
 		P = "pick-task",
 		k = "pick-time",
 		w = "week",
+		R = "review",
 		i = "inbox",
 		t = "tasks",
 		T = "task",

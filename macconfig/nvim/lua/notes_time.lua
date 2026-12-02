@@ -37,6 +37,11 @@ local function time_blocks(lines)
 	return blocks, heading, #lines
 end
 
+function M.has_blocks(lines)
+	local blocks = time_blocks(lines)
+	return #blocks > 0
+end
+
 local function editable(buf)
 	return vim.bo[buf].modifiable and not vim.bo[buf].readonly
 end

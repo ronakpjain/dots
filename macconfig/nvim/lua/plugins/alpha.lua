@@ -43,4 +43,58 @@ theta.buttons.val = {
 	dashboard.button("u", "  Update plugins", "<cmd>lua vim.pack.update()<CR>"),
 	dashboard.button("q", "󰅚  Quit", "<cmd>qa<CR>"),
 }
-require("alpha").setup(theta.config)
+local notes_status = {
+	type = "text",
+	val = "Notes · Checking for updates…",
+	opts = { hl = "SpecialComment", position = "center" },
+}
+table.insert(theta.config.layout, 4, {
+	type = "group",
+	val = {
+		notes_status,
+		dashboard.button("SPC n R", "Review notes", "<cmd>Notes review<CR>"),
+		{ type = "padding", val = 1 },
+	},
+})
+
+local alpha = require("alpha")
+alpha.setup(theta.config)
+
+local request = 0
+local function refresh_notes()
+	local buf = vim.api.nvim_get_current_buf()
+	if vim.bo[buf].filetype ~= "alpha" then
+		return
+	end
+	request = request + 1
+	local current_request = request
+	require("notes").review_summary(function(summary)
+		if current_request ~= request or vim.api.nvim_get_current_buf() ~= buf then
+			return
+		end
+		local reminders = summary.reminders
+		local status = summary.error or "You're caught up"
+		if #reminders > 0 then
+			status = reminders[1].label
+			if #reminders > 1 then
+				status = ("%s (+%d more)"):format(status, #reminders - 1)
+			end
+		elseif summary.task_error then
+			status = "Couldn't check due dates"
+		end
+		notes_status.val = "Notes · " .. status
+		notes_status.opts.hl = #reminders > 0 and "WarningMsg" or "SpecialComment"
+		alpha.redraw()
+	end)
+end
+
+local notes_group = vim.api.nvim_create_augroup("AlphaNotes", { clear = true })
+vim.api.nvim_create_autocmd("User", {
+	group = notes_group,
+	pattern = "AlphaReady",
+	callback = refresh_notes,
+})
+vim.api.nvim_create_autocmd({ "BufEnter", "FocusGained", "BufWritePost" }, {
+	group = notes_group,
+	callback = refresh_notes,
+})

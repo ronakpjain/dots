@@ -2,6 +2,7 @@ local M = {}
 local date_format = "%Y-%m-%d"
 local date_pattern = "%d%d%d%d%-%d%d%-%d%d"
 local due_suffix = "[ \t]+📅[ \t]+(" .. date_pattern .. ")[ \t]*$"
+local parser_error = "Task commands need the Markdown parser. Run :TSInstall markdown."
 
 local function parse_date(input)
 	input = vim.trim(input):lower()
@@ -33,7 +34,6 @@ local function checkbox_query()
 	if ok then
 		return query
 	end
-	vim.notify("Task commands need the Markdown parser. Run :TSInstall markdown.", vim.log.levels.WARN)
 end
 
 local function checkboxes(query, source, first, last)
@@ -75,6 +75,7 @@ end
 function M.set_due()
 	local query = checkbox_query()
 	if not query then
+		vim.notify(parser_error, vim.log.levels.WARN)
 		return
 	end
 	local buf = vim.api.nvim_get_current_buf()
@@ -122,13 +123,14 @@ function M.set_due()
 	end)
 end
 
-function M.select_open(vault, markdown_args, opts, on_choice)
+function M.scan(vault, markdown_args, exclude, on_result)
 	if vim.fn.executable("rg") == 0 then
-		vim.notify("Install ripgrep to look up open tasks across your notes.", vim.log.levels.WARN)
+		on_result(nil, "Install ripgrep to look up open tasks across your notes.")
 		return
 	end
 	local query = checkbox_query()
 	if not query then
+		on_result(nil, parser_error)
 		return
 	end
 	-- Narrow the saved files first; the Markdown tree rules out checkboxes in examples.
@@ -136,7 +138,7 @@ function M.select_open(vault, markdown_args, opts, on_choice)
 	vim.list_extend(command, { "--", [=[\[[ \t]\]]=], "." })
 	local function on_scan(result)
 		if result.code ~= 0 and result.code ~= 1 then
-			vim.notify("Couldn't scan notes for tasks: " .. vim.trim(result.stderr or ""), vim.log.levels.ERROR)
+			on_result(nil, "Couldn't scan notes for tasks: " .. vim.trim(result.stderr or ""))
 			return
 		end
 
@@ -157,8 +159,8 @@ function M.select_open(vault, markdown_args, opts, on_choice)
 			end
 		end
 
-		if opts.exclude then
-			files[opts.exclude] = nil
+		if exclude then
+			files[exclude] = nil
 		end
 
 		local tasks = {}
@@ -186,11 +188,6 @@ function M.select_open(vault, markdown_args, opts, on_choice)
 				end
 			end
 		end
-		if #tasks == 0 then
-			vim.notify("No unchecked tasks.")
-			return
-		end
-
 		table.sort(tasks, function(a, b)
 			if a.date ~= b.date then
 				return a.date ~= nil and (b.date == nil or a.date < b.date)
@@ -199,6 +196,22 @@ function M.select_open(vault, markdown_args, opts, on_choice)
 			end
 			return a.row < b.row
 		end)
+		on_result(tasks)
+	end
+	vim.system(command, { cwd = vault }, vim.schedule_wrap(on_scan))
+end
+
+function M.select_open(vault, markdown_args, opts, on_choice)
+	M.scan(vault, markdown_args, opts.exclude, function(tasks, err)
+		if not tasks then
+			vim.notify(err, vim.log.levels.WARN)
+			return
+		end
+		if #tasks == 0 then
+			vim.notify("No unchecked tasks.")
+			return
+		end
+
 		local today = os.date(date_format)
 		vim.ui.select(tasks, {
 			prompt = opts.prompt,
@@ -215,8 +228,7 @@ function M.select_open(vault, markdown_args, opts, on_choice)
 				on_choice(task)
 			end
 		end)
-	end
-	vim.system(command, { cwd = vault }, vim.schedule_wrap(on_scan))
+	end)
 end
 
 function M.pending(vault, markdown_args)
