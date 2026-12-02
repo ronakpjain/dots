@@ -24,7 +24,7 @@ local function create_note(path, lines)
 	end
 end
 
-local function templated_note(path, template, fields)
+local function write_templated_note(path, template, fields)
 	if not vim.uv.fs_stat(path) then
 		local lines = vim.fn.readfile(vim.fs.joinpath(vault, "templates", template .. ".md"))
 		for i, line in ipairs(lines) do
@@ -32,12 +32,19 @@ local function templated_note(path, template, fields)
 		end
 		create_note(path, lines)
 	end
-	edit(path)
 end
 
 local function dated_note(kind, time)
 	local date = os.date("%Y-%m-%d", time)
-	templated_note(vim.fs.joinpath(vault, kind, date .. ".md"), kind, { date = date })
+	local path = vim.fs.joinpath(vault, kind, date .. ".md")
+	write_templated_note(path, kind, { date = date })
+	edit(path)
+end
+
+local function create_topic(title)
+	local path = vim.fs.joinpath(vault, "topics", title .. ".md")
+	write_templated_note(path, "topic", { title = title })
+	return path
 end
 
 local function capture()
@@ -104,12 +111,59 @@ local function find_notes(opts)
 	require("telescope.builtin").find_files(opts)
 end
 
-local function insert_link()
+local function insert_link(new_topic)
 	local source = current_note()
 	if not source then
 		return
 	end
 	local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+	local cursor = vim.api.nvim_win_get_cursor(win)
+	local line = vim.api.nvim_get_current_line()
+	local change = vim.fn.changenr() -- Saving can advance changedtick without changing the text.
+	local function link_target(choice)
+		if
+			not vim.api.nvim_win_is_valid(win)
+			or vim.api.nvim_win_get_buf(win) ~= buf
+			or vim.api.nvim_buf_get_name(buf) ~= source
+			or not vim.bo[buf].modifiable
+			or vim.bo[buf].readonly
+			or vim.api.nvim_buf_call(buf, vim.fn.changenr) ~= change
+			or vim.api.nvim_buf_get_lines(buf, cursor[1] - 1, cursor[1], false)[1] ~= line
+		then
+			vim.notify("The source note changed or can't be edited. Run the link command again.", vim.log.levels.WARN)
+			return
+		end
+
+		local target = new_topic and create_topic(choice) or vim.fs.joinpath(vault, choice)
+		if vim.fn.filereadable(target) == 0 then
+			vim.notify("Couldn't read the target note: " .. target, vim.log.levels.WARN)
+			return
+		end
+		local target_buf = vim.fn.bufnr(target)
+		local first_line
+		if target_buf ~= -1 and vim.api.nvim_buf_is_loaded(target_buf) then
+			first_line = vim.api.nvim_buf_get_lines(target_buf, 0, 1, false)[1]
+		else
+			first_line = vim.fn.readfile(target, "", 1)[1]
+		end
+		local label = (first_line or ""):match("^#%s+(.+)$") or vim.fs.basename(target):gsub("%.md$", "")
+
+		local dir, prefix = vim.fs.dirname(source), ""
+		local relative = vim.fs.relpath(dir, target)
+		while not relative do
+			dir, prefix = vim.fs.dirname(dir), prefix .. "../"
+			relative = vim.fs.relpath(dir, target)
+		end
+		vim.api.nvim_win_call(win, function()
+			vim.api.nvim_win_set_cursor(win, cursor)
+			vim.api.nvim_put({ markdown_link(label, prefix .. relative) }, "c", true, true)
+		end)
+	end
+
+	if new_topic then
+		ask_title("Topic to link", link_target)
+		return
+	end
 	find_notes({
 		prompt_title = "Link to a note",
 		attach_mappings = function(prompt_buf)
@@ -117,29 +171,9 @@ local function insert_link()
 			telescope_actions.select_default:replace(function()
 				local entry = require("telescope.actions.state").get_selected_entry()
 				telescope_actions.close(prompt_buf)
-				if not entry or not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= buf then
-					return
+				if entry then
+					link_target(entry.value)
 				end
-
-				local target = vim.fs.joinpath(vault, entry.value)
-				local target_buf = vim.fn.bufnr(target)
-				local first_line
-				if target_buf ~= -1 and vim.api.nvim_buf_is_loaded(target_buf) then
-					first_line = vim.api.nvim_buf_get_lines(target_buf, 0, 1, false)[1]
-				else
-					first_line = vim.fn.readfile(target, "", 1)[1]
-				end
-				local label = (first_line or ""):match("^#%s+(.+)$") or vim.fs.basename(target):gsub("%.md$", "")
-
-				local dir, prefix = vim.fs.dirname(source), ""
-				local relative = vim.fs.relpath(dir, target)
-				while not relative do
-					dir, prefix = vim.fs.dirname(dir), prefix .. "../"
-					relative = vim.fs.relpath(dir, target)
-				end
-				vim.api.nvim_win_call(win, function()
-					vim.api.nvim_put({ markdown_link(label, prefix .. relative) }, "c", true, true)
-				end)
 			end)
 			return true
 		end,
@@ -235,10 +269,15 @@ local actions = {
 	end,
 	topic = function()
 		ask_title("Topic title", function(title)
-			templated_note(vim.fs.joinpath(vault, "topics", title .. ".md"), "topic", { title = title })
+			edit(create_topic(title))
 		end)
 	end,
-	link = insert_link,
+	link = function()
+		insert_link(false)
+	end,
+	["link-new"] = function()
+		insert_link(true)
+	end,
 	backlinks = backlinks,
 	clean = function(range)
 		if current_note() then
@@ -316,6 +355,7 @@ function M.setup()
 		n = "new",
 		o = "topic",
 		l = "link",
+		L = "link-new",
 		b = "backlinks",
 		a = "clean",
 		m = "model",
