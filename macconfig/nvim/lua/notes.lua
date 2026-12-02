@@ -242,6 +242,9 @@ local actions = {
 			require("notes_cleanup").run(vault, range)
 		end
 	end,
+	model = function()
+		require("notes_cleanup").pick_model(vault)
+	end,
 	files = function()
 		find_notes("Note files")
 	end,
@@ -306,6 +309,7 @@ function M.setup()
 		l = "link",
 		b = "backlinks",
 		a = "clean",
+		m = "model",
 		f = "files",
 		s = "search",
 		p = "pending",

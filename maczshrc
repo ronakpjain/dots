@@ -178,7 +178,7 @@ compinit
 # Open the personal notes vault (defaults to today's note).
 notes() {
   if (( $# > 1 )); then
-    print -u2 -- 'Usage: notes [today|week|inbox|tasks|capture|new|topic|files|search|pending|home]'
+    print -u2 -- 'Usage: notes [today|week|inbox|tasks|capture|new|topic|files|search|pending|model|home]'
     return 2
   fi
   NVIM_NOTES_ACTION="${1:-today}" command nvim '+lua vim.schedule(function() require("notes").run(vim.env.NVIM_NOTES_ACTION) end)'
