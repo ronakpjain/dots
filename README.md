@@ -147,6 +147,7 @@ Ghostty mouse/trackpad scrolling is routed to tmux's 100,000-line pane history. 
 
 ## [Neovim](https://neovim.io/)
 Text Editor of choice
+- Press `Space` then `?` or run `:Keymaps` to search mappings by key or description. Press `Enter` to dismiss the reference.
 - Vim motions
 - [Catppuccin](https://github.com/catppuccin/nvim) Theme
 - [vim.pack](https://neovim.io/doc/user/pack.html#vim.pack) - Built-in plugin manager

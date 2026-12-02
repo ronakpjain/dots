@@ -2,6 +2,22 @@
 vim.g.mapleader = " "
 vim.g.maplocalleader = " "
 
+-- Search the current global and buffer-local mappings without running them.
+vim.api.nvim_create_user_command("Keymaps", function()
+	local actions = require("telescope.actions")
+	require("telescope.builtin").keymaps(require("telescope.themes").get_dropdown({
+		prompt_title = "Keymap Reference",
+		layout_config = { width = 0.85 },
+		modes = { "n", "x", "s", "o", "i", "c", "t", "l" },
+		show_plug = false,
+		attach_mappings = function()
+			actions.select_default:replace(actions.close)
+			return true
+		end,
+	}))
+end, { desc = "Search the keymap reference" })
+vim.keymap.set("n", "<leader>?", "<Cmd>Keymaps<CR>", { desc = "Search the keymap reference" })
+
 -- Telescope keymaps
 vim.keymap.set("n", "<leader>ff", function()
 	require("telescope.builtin").find_files()
@@ -144,4 +160,4 @@ vim.keymap.set("n", "<leader>l", function()
 end, { desc = "LSP: Toggle inlay hints" })
 
 -- Jump
-vim.keymap.set({ "n", "x", "o" }, "<leader>s", require("jump").start, {})
+vim.keymap.set({ "n", "x", "o" }, "<leader>s", require("jump").start, { desc = "Jump to visible text" })
