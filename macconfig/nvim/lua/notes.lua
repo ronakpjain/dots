@@ -78,10 +78,13 @@ local function ask_title(prompt, on_title)
 	end)
 end
 
+local function is_note(path)
+	return vim.startswith(path, vault .. "/") and vim.endswith(path, ".md")
+end
+
 local function current_note()
-	local buf = vim.api.nvim_get_current_buf()
-	local path = vim.api.nvim_buf_get_name(buf)
-	if not vim.startswith(path, vault .. "/") or not vim.endswith(path, ".md") then
+	local path = vim.api.nvim_buf_get_name(0)
+	if not is_note(path) then
 		vim.notify("Open a Markdown note in your vault first.", vim.log.levels.WARN)
 		return
 	end
@@ -94,14 +97,11 @@ local function markdown_link(label, path)
 	return "[" .. label .. "](" .. path .. ")"
 end
 
-local function find_notes(prompt, attach_mappings)
-	require("telescope.builtin").find_files({
-		cwd = vault,
-		hidden = false,
-		find_command = vim.list_extend({ "rg", "--files" }, markdown_args),
-		prompt_title = prompt,
-		attach_mappings = attach_mappings,
-	})
+local function find_notes(opts)
+	opts.cwd = vault
+	opts.hidden = false
+	opts.find_command = vim.list_extend(opts.find_command or { "rg", "--files" }, markdown_args)
+	require("telescope.builtin").find_files(opts)
 end
 
 local function insert_link()
@@ -110,37 +110,40 @@ local function insert_link()
 		return
 	end
 	local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
-	find_notes("Link to a note", function(prompt_buf)
-		local telescope_actions = require("telescope.actions")
-		telescope_actions.select_default:replace(function()
-			local entry = require("telescope.actions.state").get_selected_entry()
-			telescope_actions.close(prompt_buf)
-			if not entry or not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= buf then
-				return
-			end
+	find_notes({
+		prompt_title = "Link to a note",
+		attach_mappings = function(prompt_buf)
+			local telescope_actions = require("telescope.actions")
+			telescope_actions.select_default:replace(function()
+				local entry = require("telescope.actions.state").get_selected_entry()
+				telescope_actions.close(prompt_buf)
+				if not entry or not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= buf then
+					return
+				end
 
-			local target = vim.fs.joinpath(vault, entry.value)
-			local target_buf = vim.fn.bufnr(target)
-			local first_line
-			if target_buf ~= -1 and vim.api.nvim_buf_is_loaded(target_buf) then
-				first_line = vim.api.nvim_buf_get_lines(target_buf, 0, 1, false)[1]
-			else
-				first_line = vim.fn.readfile(target, "", 1)[1]
-			end
-			local label = (first_line or ""):match("^#%s+(.+)$") or vim.fs.basename(target):gsub("%.md$", "")
+				local target = vim.fs.joinpath(vault, entry.value)
+				local target_buf = vim.fn.bufnr(target)
+				local first_line
+				if target_buf ~= -1 and vim.api.nvim_buf_is_loaded(target_buf) then
+					first_line = vim.api.nvim_buf_get_lines(target_buf, 0, 1, false)[1]
+				else
+					first_line = vim.fn.readfile(target, "", 1)[1]
+				end
+				local label = (first_line or ""):match("^#%s+(.+)$") or vim.fs.basename(target):gsub("%.md$", "")
 
-			local dir, prefix = vim.fs.dirname(source), ""
-			local relative = vim.fs.relpath(dir, target)
-			while not relative do
-				dir, prefix = vim.fs.dirname(dir), prefix .. "../"
-				relative = vim.fs.relpath(dir, target)
-			end
-			vim.api.nvim_win_call(win, function()
-				vim.api.nvim_put({ markdown_link(label, prefix .. relative) }, "c", true, true)
+				local dir, prefix = vim.fs.dirname(source), ""
+				local relative = vim.fs.relpath(dir, target)
+				while not relative do
+					dir, prefix = vim.fs.dirname(dir), prefix .. "../"
+					relative = vim.fs.relpath(dir, target)
+				end
+				vim.api.nvim_win_call(win, function()
+					vim.api.nvim_put({ markdown_link(label, prefix .. relative) }, "c", true, true)
+				end)
 			end)
-		end)
-		return true
-	end)
+			return true
+		end,
+	})
 end
 
 local function backlinks()
@@ -246,7 +249,13 @@ local actions = {
 		require("notes_cleanup").pick_model(vault)
 	end,
 	files = function()
-		find_notes("Note files")
+		find_notes({ prompt_title = "Note files" })
+	end,
+	recent = function()
+		find_notes({
+			prompt_title = "Recently edited notes",
+			find_command = { "rg", "--files", "--sortr", "modified" },
+		})
 	end,
 	search = function()
 		require("telescope.builtin").live_grep({
@@ -311,6 +320,7 @@ function M.setup()
 		a = "clean",
 		m = "model",
 		f = "files",
+		r = "recent",
 		s = "search",
 		p = "pending",
 	}
@@ -324,11 +334,21 @@ function M.setup()
 		{ silent = true, desc = "Notes: Clean selected lines with Pi" }
 	)
 
-	vim.api.nvim_create_autocmd("BufWinEnter", {
-		group = vim.api.nvim_create_augroup("PersonalNotes", { clear = true }),
+	local group = vim.api.nvim_create_augroup("PersonalNotes", { clear = true })
+	vim.api.nvim_create_autocmd({ "BufReadPre", "BufNewFile" }, {
+		group = group,
 		pattern = "*.md",
 		callback = function(args)
-			if vim.startswith(vim.api.nvim_buf_get_name(args.buf), vault .. "/") then
+			if is_note(vim.api.nvim_buf_get_name(args.buf)) then
+				vim.bo[args.buf].undofile = true
+			end
+		end,
+	})
+	vim.api.nvim_create_autocmd("BufWinEnter", {
+		group = group,
+		pattern = "*.md",
+		callback = function(args)
+			if is_note(vim.api.nvim_buf_get_name(args.buf)) then
 				vim.opt_local.wrap = true
 				vim.opt_local.linebreak = true
 			end
