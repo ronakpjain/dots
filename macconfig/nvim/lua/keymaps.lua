@@ -102,6 +102,8 @@ local function show_keymaps()
 	local actions = require("telescope.actions")
 	local action_state = require("telescope.actions.state")
 	local finders = require("telescope.finders")
+	local source_win = vim.api.nvim_get_current_win()
+	local source_buf = vim.api.nvim_get_current_buf()
 	local section_order = { "Telescope", "Git", "Debug", "LSP", "Completion", "Other" }
 	local sections = { All = {} }
 	for _, name in ipairs(section_order) do
@@ -156,6 +158,7 @@ local function show_keymaps()
 		end
 		table.insert(sections[section], {
 			value = mapping,
+			section = section,
 			ordinal = table.concat({ key, mode .. scope, description, mapping.lhs, section }, " "),
 			display = function()
 				return display({
@@ -192,7 +195,7 @@ local function show_keymaps()
 	end
 	local tab = 1
 	local function prompt_title()
-		return " Keymaps: " .. tabs[tab] .. "  ·  Tab: section  ·  ● Buffer-local "
+		return " Keymaps: " .. tabs[tab] .. "  ·  Enter: run  ·  Tab: section  ·  ● Buffer-local "
 	end
 	local function tabs_title()
 		local labels = vim.list_slice(tabs)
@@ -206,6 +209,59 @@ local function show_keymaps()
 				return entry
 			end,
 		})
+	end
+	local function run_mapping(prompt_buf)
+		local current = action_state.get_current_picker(prompt_buf)
+		local entry = current:get_selection()
+		if not entry or not current.manager or current.manager:num_results() == 0 then
+			return
+		end
+		if tabs[tab] ~= "All" and tabs[tab] ~= entry.section then
+			return
+		end
+
+		local mapping = entry.value
+		local mode = ({ [" "] = "n", ["!"] = "i" })[mapping.mode] or mapping.mode
+		local prefix = ({ n = "", i = "i", c = ":", t = "i" })[mode]
+		if not prefix then
+			vim.notify("Use this mapping directly in " .. modes[mapping.mode] .. " mode.", vim.log.levels.WARN)
+			return
+		end
+		if not vim.api.nvim_win_is_valid(source_win) or vim.api.nvim_win_get_buf(source_win) ~= source_buf then
+			vim.notify("The source buffer is no longer open in its original window.", vim.log.levels.WARN)
+			return
+		end
+		if mode == "t" and vim.bo[source_buf].buftype ~= "terminal" then
+			vim.notify("This mapping needs a terminal buffer.", vim.log.levels.WARN)
+			return
+		end
+
+		actions.close(prompt_buf)
+		vim.schedule(function()
+			if vim.api.nvim_get_current_win() ~= source_win or vim.api.nvim_get_current_buf() ~= source_buf then
+				return
+			end
+			local active = vim.fn.maparg(mapping.lhs, mode, false, true)
+			if
+				active.buffer ~= (mapping.buffer ~= 0 and 1 or 0)
+				or active.mode ~= mapping.mode
+				or active.rhs ~= mapping.rhs
+				or active.callback ~= mapping.callback
+			then
+				vim.notify("This mapping is no longer active in the source buffer.", vim.log.levels.WARN)
+				return
+			end
+			local current_mode = vim.fn.mode(1)
+			if current_mode ~= mode and current_mode ~= "n" and current_mode ~= "nt" then
+				vim.notify("Cannot run this mapping from the current mode.", vim.log.levels.WARN)
+				return
+			end
+			-- Feed the actual key sequence so remaps, expressions, and callbacks behave normally.
+			vim.api.nvim_feedkeys(mapping.lhsraw, "mit", false)
+			if current_mode ~= mode and prefix ~= "" then
+				vim.api.nvim_feedkeys(prefix, "in", false)
+			end
+		end)
 	end
 
 	local opts = require("telescope.themes").get_dropdown({
@@ -235,8 +291,9 @@ local function show_keymaps()
 				current.layout.results.border:change_title(current.results_title)
 				current:refresh(finder())
 			end
-			actions.select_default:replace(actions.close)
-			map({ "i", "n" }, "<CR>", actions.select_default, { desc = "Close keymap reference" })
+			actions.select_default:replace(run_mapping)
+			map({ "i", "n" }, "<CR>", actions.select_default, { desc = "Run selected keymap" })
+			map({ "i", "n" }, "<Esc>", actions.close, { desc = "Close keymap reference" })
 			map({ "i", "n" }, "<Tab>", function()
 				switch_section(1)
 			end, { desc = "Next keymap section" })
