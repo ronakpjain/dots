@@ -98,29 +98,80 @@ function M.notes_cleanup_preview(buf, discard, apply)
 	vim.keymap.set("n", "<CR>", apply, { buffer = buf, desc = "Notes: Apply Pi proposal" })
 end
 
+local function show_keymaps()
+	local actions = require("telescope.actions")
+	local modes = {
+		[" "] = "N/V/O",
+		["!"] = "Insert/Cmd",
+		n = "Normal",
+		v = "Visual/Select",
+		x = "Visual",
+		s = "Select",
+		o = "Operator",
+		i = "Insert",
+		c = "Command",
+		t = "Terminal",
+		l = "Language",
+	}
+	local display = require("telescope.pickers.entry_display").create({
+		separator = "  ",
+		items = {
+			{ width = 2 },
+			{ width = { 0.28, max = 20 } },
+			{ width = { 0.24, max = 14 } },
+			{ remaining = true },
+		},
+	})
+	require("telescope.builtin").keymaps(require("telescope.themes").get_dropdown({
+		prompt_title = " Keymap Reference ",
+		results_title = " ● Buffer-local  ·  Enter to close ",
+		prompt_prefix = " Search: ",
+		selection_caret = "▸ ",
+		layout_config = {
+			width = function(_, columns)
+				return math.min(108, math.floor(columns * 0.94))
+			end,
+			height = function(_, _, lines)
+				return math.min(28, math.floor(lines * 0.78))
+			end,
+		},
+		modes = { "n", "x", "s", "o", "i", "c", "t", "l" },
+		show_plug = false,
+		entry_maker = function(mapping)
+			local key = vim.fn.keytrans(mapping.lhsraw):gsub("^<Space>(.+)", "Space %1")
+			local mode = modes[mapping.mode] or mapping.mode
+			local local_mapping = mapping.buffer ~= 0
+			local scope = local_mapping and " · local" or ""
+			local description = mapping.desc
+			-- nvim-cmp installs its own mappings with a shared description.
+			if description == "cmp.utils.keymap.set_map" then
+				description = completion_descriptions[mapping.mode .. vim.keycode(mapping.lhs)] or "Completion key"
+			end
+			description = vim.fn.strtrans(description or (mapping.callback and "Lua mapping" or mapping.rhs) or "")
+			description = description:gsub("^telescope|", "")
+			return {
+				value = mapping,
+				ordinal = table.concat({ key, mode .. scope, description, mapping.lhs }, " "),
+				display = function()
+					return display({
+						{ local_mapping and "●" or "", "Type" },
+						{ key, "Special" },
+						{ mode, "Comment" },
+						description,
+					})
+				end,
+			}
+		end,
+		attach_mappings = function(_, map)
+			actions.select_default:replace(actions.close)
+			map({ "i", "n" }, "<CR>", actions.select_default, { desc = "Close keymap reference" })
+			return true
+		end,
+	}))
+end
+
 function M.setup()
-	-- Search the current global and buffer-local mappings without running them.
-	vim.api.nvim_create_user_command("Keymaps", function()
-		local actions = require("telescope.actions")
-		require("telescope.builtin").keymaps(require("telescope.themes").get_dropdown({
-			prompt_title = "Keymap Reference",
-			layout_config = { width = 0.85 },
-			modes = { "n", "x", "s", "o", "i", "c", "t", "l" },
-			show_plug = false,
-			filter = function(mapping)
-				-- nvim-cmp installs its own mappings with a shared description.
-				if mapping.desc == "cmp.utils.keymap.set_map" then
-					mapping.desc = completion_descriptions[mapping.mode .. vim.keycode(mapping.lhs)] or mapping.desc
-				end
-				return true
-			end,
-			attach_mappings = function(_, map)
-				actions.select_default:replace(actions.close)
-				map({ "i", "n" }, "<CR>", actions.select_default, { desc = "Close keymap reference" })
-				return true
-			end,
-		}))
-	end, { desc = "Search the keymap reference" })
+	vim.api.nvim_create_user_command("Keymaps", show_keymaps, { desc = "Search the keymap reference" })
 	vim.keymap.set("n", "<leader>?", "<Cmd>Keymaps<CR>", { desc = "Search the keymap reference" })
 
 	-- Telescope keymaps
