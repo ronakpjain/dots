@@ -95,6 +95,22 @@ end
 
 local function show_keymaps()
 	local actions = require("telescope.actions")
+	local action_state = require("telescope.actions.state")
+	local finders = require("telescope.finders")
+	local section_order = { "Telescope", "Git", "Debug", "LSP", "Completion", "Other" }
+	local sections = { All = {} }
+	for _, name in ipairs(section_order) do
+		sections[name] = {}
+	end
+	local section_by_prefix = {
+		Telescope = "Telescope",
+		Git = "Git",
+		GitHub = "Git",
+		Debug = "Debug",
+		Cortex = "Debug",
+		LSP = "LSP",
+		Completion = "Completion",
+	}
 	local modes = {
 		[" "] = "N/V/O",
 		["!"] = "Insert/Cmd",
@@ -117,9 +133,79 @@ local function show_keymaps()
 			{ remaining = true },
 		},
 	})
-	require("telescope.builtin").keymaps(require("telescope.themes").get_dropdown({
-		prompt_title = " Keymap Reference ",
-		results_title = " ● Buffer-local  ·  Enter to close ",
+	local function add_mapping(mapping)
+		local key = vim.fn.keytrans(mapping.lhsraw):gsub("^<Space>(.+)", "Space %1")
+		local mode = modes[mapping.mode] or mapping.mode
+		local local_mapping = mapping.buffer ~= 0
+		local scope = local_mapping and " · local" or ""
+		local description = mapping.desc
+		-- nvim-cmp installs its own mappings with a shared description.
+		if description == "cmp.utils.keymap.set_map" then
+			description = completion_descriptions[mapping.mode .. vim.keycode(mapping.lhs)] or "Completion key"
+		end
+		description = vim.fn.strtrans(description or (mapping.callback and "Lua mapping" or mapping.rhs) or "")
+		description = description:gsub("^telescope|", "")
+		local section = section_by_prefix[description:match("^%w+")] or "Other"
+		if vim.startswith(description, "vim.lsp.") then
+			section = "LSP"
+		end
+		table.insert(sections[section], {
+			value = mapping,
+			ordinal = table.concat({ key, mode .. scope, description, mapping.lhs, section }, " "),
+			display = function()
+				return display({
+					{ local_mapping and "●" or "", "Type" },
+					{ key, "Special" },
+					{ mode, "Comment" },
+					description,
+				})
+			end,
+		})
+	end
+
+	local seen = {}
+	for _, mode in ipairs({ "n", "x", "s", "o", "i", "c", "t", "l" }) do
+		for _, mapping in ipairs(vim.list_extend(vim.api.nvim_get_keymap(mode), vim.api.nvim_buf_get_keymap(0, mode))) do
+			local identity = table.concat({ mapping.buffer, mapping.mode, mapping.lhsraw }, ":")
+			if not seen[identity] and not mapping.lhs:find("<Plug>", 1, true) then
+				seen[identity] = true
+				add_mapping(mapping)
+			end
+		end
+	end
+
+	local tabs = { "All" }
+	for _, name in ipairs(section_order) do
+		local entries = sections[name]
+		if #entries > 0 then
+			table.sort(entries, function(a, b)
+				return a.ordinal:lower() < b.ordinal:lower()
+			end)
+			vim.list_extend(sections.All, entries)
+			table.insert(tabs, name)
+		end
+	end
+	local tab = 1
+	local function prompt_title()
+		return " Keymaps: " .. tabs[tab] .. "  ·  Tab: section  ·  ● Buffer-local "
+	end
+	local function tabs_title()
+		local labels = vim.list_slice(tabs)
+		labels[tab] = "[" .. tabs[tab] .. "]"
+		return " " .. table.concat(labels, "  ·  ") .. " "
+	end
+	local function finder()
+		return finders.new_table({
+			results = sections[tabs[tab]],
+			entry_maker = function(entry)
+				return entry
+			end,
+		})
+	end
+
+	local opts = require("telescope.themes").get_dropdown({
+		prompt_title = prompt_title(),
+		results_title = tabs_title(),
 		prompt_prefix = " Search: ",
 		selection_caret = "▸ ",
 		layout_config = {
@@ -130,39 +216,32 @@ local function show_keymaps()
 				return math.min(28, math.floor(lines * 0.78))
 			end,
 		},
-		modes = { "n", "x", "s", "o", "i", "c", "t", "l" },
-		show_plug = false,
-		entry_maker = function(mapping)
-			local key = vim.fn.keytrans(mapping.lhsraw):gsub("^<Space>(.+)", "Space %1")
-			local mode = modes[mapping.mode] or mapping.mode
-			local local_mapping = mapping.buffer ~= 0
-			local scope = local_mapping and " · local" or ""
-			local description = mapping.desc
-			-- nvim-cmp installs its own mappings with a shared description.
-			if description == "cmp.utils.keymap.set_map" then
-				description = completion_descriptions[mapping.mode .. vim.keycode(mapping.lhs)] or "Completion key"
+	})
+	local picker = require("telescope.pickers").new(opts, {
+		finder = finder(),
+		sorter = require("telescope.config").values.generic_sorter(opts),
+		attach_mappings = function(prompt_buf, map)
+			local function switch_section(offset)
+				tab = (tab - 1 + offset) % #tabs + 1
+				local current = action_state.get_current_picker(prompt_buf)
+				current.prompt_title = prompt_title()
+				current.layout.prompt.border:change_title(current.prompt_title)
+				current.results_title = tabs_title()
+				current.layout.results.border:change_title(current.results_title)
+				current:refresh(finder())
 			end
-			description = vim.fn.strtrans(description or (mapping.callback and "Lua mapping" or mapping.rhs) or "")
-			description = description:gsub("^telescope|", "")
-			return {
-				value = mapping,
-				ordinal = table.concat({ key, mode .. scope, description, mapping.lhs }, " "),
-				display = function()
-					return display({
-						{ local_mapping and "●" or "", "Type" },
-						{ key, "Special" },
-						{ mode, "Comment" },
-						description,
-					})
-				end,
-			}
-		end,
-		attach_mappings = function(_, map)
 			actions.select_default:replace(actions.close)
 			map({ "i", "n" }, "<CR>", actions.select_default, { desc = "Close keymap reference" })
+			map({ "i", "n" }, "<Tab>", function()
+				switch_section(1)
+			end, { desc = "Next keymap section" })
+			map({ "i", "n" }, "<S-Tab>", function()
+				switch_section(-1)
+			end, { desc = "Previous keymap section" })
 			return true
 		end,
-	}))
+	})
+	picker:find()
 end
 
 function M.setup()
