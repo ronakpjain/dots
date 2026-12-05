@@ -37,7 +37,7 @@
 | Key | Action |
 |---|---|
 | `Alt+K` | Open Ghostty |
-| `Alt+T` | Open Firefox Nightly |
+| `Alt+T` | Open Helium |
 
 ## System
 | Key | Action |

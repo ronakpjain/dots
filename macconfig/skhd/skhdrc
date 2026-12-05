@@ -60,7 +60,7 @@ alt - 0 : yabai -m space --focus 10
 
 # ── Applications ─────────────────────────────────────────
 alt - k : open -a Ghostty --args --working-directory="$HOME"
-alt - t : open "/Applications/Firefox Nightly.app"
+alt - t : open "/Applications/Helium.app"
 
 # ── System ───────────────────────────────────────────────
 alt - w : skhd --key "cmd - w";
