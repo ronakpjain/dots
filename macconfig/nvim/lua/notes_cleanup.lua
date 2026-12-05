@@ -12,7 +12,7 @@ Preserve existing heading text, links and their destinations, task states, quote
 
 Return only the revised Markdown, without wrapping the result in a code fence or adding commentary.]]
 
-function M.pick_model(vault)
+local function pick_model()
 	local command = pi.command()
 	if not command then
 		return
@@ -52,7 +52,7 @@ function M.pick_model(vault)
 		end)
 	end
 
-	local opts = { cwd = vault, text = true, timeout = 20000 }
+	local opts = { text = true, timeout = 20000 }
 	local ok, err = pcall(vim.system, command, opts, vim.schedule_wrap(on_list))
 	if not ok then
 		vim.notify("Could not start Pi: " .. tostring(err), vim.log.levels.ERROR)
@@ -107,8 +107,12 @@ local function review(note, original, proposed)
 	end
 end
 
-function M.run(vault, range)
+local function clean(range)
 	local buf = vim.api.nvim_get_current_buf()
+	if vim.bo[buf].filetype ~= "markdown" or vim.bo[buf].buftype ~= "" then
+		vim.notify("Open a Markdown file to use Pi cleanup.", vim.log.levels.WARN)
+		return
+	end
 	local note = {
 		buf = buf,
 		path = vim.api.nvim_buf_get_name(buf),
@@ -156,7 +160,6 @@ function M.run(vault, range)
 	end
 
 	local opts = {
-		cwd = vault,
 		stdin = "<note>\n" .. original .. "</note>",
 		text = true,
 		timeout = 180000,
@@ -169,6 +172,27 @@ function M.run(vault, range)
 		running[buf] = nil
 		vim.notify("Could not start Pi: " .. tostring(err), vim.log.levels.ERROR)
 	end
+end
+
+function M.setup()
+	vim.api.nvim_create_user_command("Notes", function(opts)
+		if opts.args == "clean" then
+			clean(opts.range > 0 and opts or nil)
+		elseif opts.args == "model" and opts.range == 0 then
+			pick_model()
+		else
+			error("Use :Notes clean or :Notes model (only clean accepts a line range).", 0)
+		end
+	end, {
+		nargs = 1,
+		range = true,
+		desc = "Clean Markdown with Pi or choose the cleanup model",
+		complete = function(lead)
+			return vim.tbl_filter(function(action)
+				return vim.startswith(action, lead)
+			end, { "clean", "model" })
+		end,
+	})
 end
 
 return M

@@ -18,17 +18,9 @@ function M.dashboard_buttons()
 		dashboard_button("SPC f f", "󰈞", "Find file"),
 		dashboard_button("SPC f g", "󰊄", "Live grep"),
 		dashboard_button("SPC ?", "󰌌", "Keymap reference"),
-		dashboard_button("SPC n d", "󰃭", "Today's note", "<Cmd>Notes today<CR>"),
 		dashboard_button("g", "", "Git", "<Cmd>Neogit<CR>"),
 		dashboard_button("u", "", "Update plugins", "<Cmd>lua vim.pack.update()<CR>"),
 		dashboard_button("q", "󰅚", "Quit", "<Cmd>qa<CR>"),
-	}
-end
-
-function M.dashboard_notes_buttons()
-	return {
-		dashboard_button("SPC n R", "󰈙", "Review notes", "<Cmd>Notes review<CR>"),
-		dashboard_button("SPC n S", "󰚩", "Ask Pi what to do next", "<Cmd>Notes suggest<CR>"),
 	}
 end
 
@@ -101,35 +93,9 @@ function M.completion_mappings(cmp)
 	return mappings
 end
 
-function M.notes_time_picker(buf, close, select_time, override)
-	local function options(description)
-		return { buffer = buf, nowait = true, silent = true, desc = "Notes: " .. description }
-	end
-	vim.keymap.set("n", { "<Esc>", "q" }, close, options("Close time picker"))
-	vim.keymap.set("n", "<CR>", select_time, options("Select time"))
-	if override then
-		vim.keymap.set("n", "o", override, options("Select time ignoring conflicts"))
-	end
-end
-
 function M.notes_cleanup_preview(buf, discard, apply)
 	vim.keymap.set("n", "q", discard, { buffer = buf, desc = "Notes: Discard Pi proposal" })
 	vim.keymap.set("n", "<CR>", apply, { buffer = buf, desc = "Notes: Apply Pi proposal" })
-end
-
-function M.notes_link_picker(on_select)
-	return function(prompt_buf, map)
-		local actions = require("telescope.actions")
-		actions.select_default:replace(function()
-			local entry = require("telescope.actions.state").get_selected_entry()
-			actions.close(prompt_buf)
-			if entry then
-				on_select(entry.value)
-			end
-		end)
-		map({ "i", "n" }, "<CR>", actions.select_default, { desc = "Notes: Link to selected note" })
-		return true
-	end
 end
 
 function M.setup()
@@ -334,38 +300,9 @@ function M.setup()
 	vim.keymap.set({ "n", "x", "o" }, "<leader>s", require("jump").start, { desc = "Jump to visible text" })
 	vim.keymap.set("n", "<leader>j", "<Cmd>TeamtypeJumpToCursor<CR>", { desc = "Teamtype: Jump to peer cursor" })
 
-	-- Notes
-	local notes = {
-		{ "h", "home", "Open notes home" },
-		{ "d", "today", "Open today's note" },
-		{ "P", "pick-task", "Pick a task for today's priorities" },
-		{ "k", "pick-time", "Pick a time block for today" },
-		{ "w", "week", "Open this week's note" },
-		{ "R", "review", "Review notes that need attention" },
-		{ "S", "suggest", "Ask Pi what to do next" },
-		{ "i", "inbox", "Open inbox" },
-		{ "t", "tasks", "Open task list" },
-		{ "T", "task", "Add a task" },
-		{ "D", "due", "Set a due date" },
-		{ "c", "capture", "Capture to inbox" },
-		{ "n", "new", "Create a reference note" },
-		{ "o", "topic", "Create or open a topic note" },
-		{ "l", "link", "Link to an existing note" },
-		{ "L", "link-new", "Link to a new topic note" },
-		{ "b", "backlinks", "Find backlinks to this note" },
-		{ "a", "clean", "Clean this note with Pi" },
-		{ "m", "model", "Choose a Pi model" },
-		{ "f", "files", "Find note files" },
-		{ "r", "recent", "Find recently edited notes" },
-		{ "s", "search", "Search note contents" },
-		{ "p", "pending", "Find open tasks" },
-	}
-	for _, note in ipairs(notes) do
-		local key, action, description = unpack(note)
-		vim.keymap.set("n", "<leader>n" .. key, "<Cmd>Notes " .. action .. "<CR>", {
-			desc = "Notes: " .. description,
-		})
-	end
+	-- Pi cleanup
+	vim.keymap.set("n", "<leader>na", "<Cmd>Notes clean<CR>", { desc = "Notes: Clean this note with Pi" })
+	vim.keymap.set("n", "<leader>nm", "<Cmd>Notes model<CR>", { desc = "Notes: Choose a Pi cleanup model" })
 	vim.keymap.set(
 		"x",
 		"<leader>na",
