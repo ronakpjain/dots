@@ -105,6 +105,15 @@ local function show_keymaps()
 	local source_win = vim.api.nvim_get_current_win()
 	local source_buf = vim.api.nvim_get_current_buf()
 	local section_order = { "Telescope", "Git", "Debug", "LSP", "Completion", "Other" }
+	local section_icons = {
+		All = "󰌌",
+		Telescope = "",
+		Git = "",
+		Debug = "",
+		LSP = "󰘦",
+		Completion = "",
+		Other = "",
+	}
 	local sections = { All = {} }
 	for _, name in ipairs(section_order) do
 		sections[name] = {}
@@ -194,13 +203,16 @@ local function show_keymaps()
 		end
 	end
 	local tab = 1
+	local function section_label(name)
+		return vim.g.have_nerd_font and (section_icons[name] .. " " .. name) or name
+	end
 	local function prompt_title()
 		return " Keymaps: " .. tabs[tab] .. "  ·  Enter: run  ·  Tab: section  ·  ● Buffer-local "
 	end
 	local function tabs_title()
-		local labels = vim.list_slice(tabs)
-		labels[tab] = "[" .. tabs[tab] .. "]"
-		return " " .. table.concat(labels, "  ·  ") .. " "
+		local labels = vim.tbl_map(section_label, tabs)
+		labels[tab] = "[" .. labels[tab] .. "]"
+		return " " .. table.concat(labels, "  ") .. " "
 	end
 	local function finder()
 		return finders.new_table({
@@ -267,7 +279,7 @@ local function show_keymaps()
 	local opts = require("telescope.themes").get_dropdown({
 		prompt_title = prompt_title(),
 		results_title = tabs_title(),
-		prompt_prefix = " Search: ",
+		prompt_prefix = vim.g.have_nerd_font and "   Search: " or " Search: ",
 		selection_caret = "▸ ",
 		layout_config = {
 			width = function(_, columns)
