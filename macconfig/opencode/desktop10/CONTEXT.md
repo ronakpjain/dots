@@ -123,7 +123,7 @@ agent go in `~/Documents/OpenCode Review/`:
 - Add a row to `INDEX.md`.
 - For research or explanatory answers, write the item and send a `notify`
   banner whose `open_url` opens the review folder
-  (`file:///Users/ronak/Documents/OpenCode%20Review/`). Keep the chat reply to a
+  (`file:///Users/ronak/Documents/OpenCode%20Review/INDEX.md`). Keep the chat reply to a
   one-line pointer instead of repeating the answer.
 - For optional queue items, notify only when they genuinely need attention.
 - Never move an item to `archive/` on the user's behalf; they decide when it is
