@@ -125,7 +125,18 @@ def sync():
                 text = f"**Status:** {index_status}\n\n" + source.read_text()
                 source.write_text(text)
 
-    for entry in selected:
+    indexed = {entry["path"] for entry in active}
+    orphans = []
+    if ITEMS.is_dir():
+        for file in sorted(ITEMS.glob("*.md")):
+            path = file.relative_to(REVIEW).as_posix()
+            if path in indexed:
+                continue
+            status = item_status({"path": path})
+            if status and status.lower() in ARCHIVE_STATUSES:
+                orphans.append({"title": file.stem, "path": path})
+
+    for entry in selected + orphans:
         target = archive(entry)
         if target:
             print(f"archived: {entry['title']} -> {target.relative_to(REVIEW)}")
@@ -137,7 +148,7 @@ def sync():
 
     if changed:
         INDEX.write_text("\n".join(lines) + "\n")
-    return len(selected), changed
+    return len(selected) + len(orphans), changed
 
 
 def open_index():
