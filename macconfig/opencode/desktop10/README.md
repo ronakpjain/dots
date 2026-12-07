@@ -12,7 +12,7 @@ opencode-desktop10 prompt "Look into this"
 opencode-desktop10 status
 opencode-desktop10 pause  # Resume with opencode-desktop10 resume.
 opencode-desktop10 compact
-opencode-desktop10 review   # Open the review INDEX.md
+opencode-desktop10 review   # Open the review INDEX.md (also alt-n via skhd)
 ```
 
 ## Context management

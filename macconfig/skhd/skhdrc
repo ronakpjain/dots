@@ -62,6 +62,9 @@ alt - 0 : yabai -m space --focus 10
 alt - k : open -a Ghostty --args --working-directory="$HOME"
 alt - t : open "/Applications/Helium.app"
 
+# ── OpenCode ─────────────────────────────────────────────
+alt - n : "$HOME/.local/bin/opencode-desktop10" review
+
 # ── System ───────────────────────────────────────────────
 alt - w : skhd --key "cmd - w";
 alt - q : skhd --key "cmd - q";
