@@ -45,8 +45,10 @@ The `notify` MCP server in `~/coding/projects/macos-notify-mcp` sends macOS
 banners through `terminal-notifier`, with an `osascript` fallback. It supports
 click targets, scheduling, list/remove, and an optional `ask` tool for blocking
 approval buttons or a reply field with a hard timeout. Tools: `notify`, `ask`,
-`manage_notifications`, and `notification_status`. Use it for finished long
-tasks, blockers, and time-sensitive findings, not every scan. See
+`manage_notifications`, and `notification_status`. Send a notification whenever
+the user must act—login, 2FA, permission, approval, missing information, or a
+blocked task—and include the action needed. Also use it for finished long tasks
+and time-sensitive findings, not every scan. See
 [NOTIFICATIONS.md](NOTIFICATIONS.md) for the comparison and permission caveats.
 
 ## Memory updates

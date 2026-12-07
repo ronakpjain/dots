@@ -97,6 +97,16 @@ Source: <https://opencode.ai/docs/compaction>.
 8. **Never put secrets in these files.** They live outside the repository but
    may be backed up or synced.
 
+## Notification policy
+
+When the agent needs the user to do something, it must send a notification
+through the `notify` MCP before waiting. This covers login and 2FA prompts,
+permission dialogs, approvals or decisions, missing credentials or information,
+and any task that is blocked until the user acts. Put the required action in the
+message. Use `ask` only for a bounded decision or reply, never with an unbounded
+wait. Do not notify for routine scans; repeated alerts train the user to ignore
+them.
+
 ## Memory update policy
 
 Updating durable memory is normal work, not a permission-requiring action. The
