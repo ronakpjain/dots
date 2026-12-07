@@ -97,6 +97,24 @@ Source: <https://opencode.ai/docs/compaction>.
 8. **Never put secrets in these files.** They live outside the repository but
    may be backed up or synced.
 
+## Memory update policy
+
+Updating durable memory is normal work, not a permission-requiring action. The
+agent should:
+
+- Write `STATE.md` and `WORKLOG.md` as soon as a durable fact, decision,
+  blocker, exact identifier, or next action appears. Do not wait to be asked.
+- Treat "remember this" as an instruction to persist it now, then confirm the
+  file changed.
+- Never say something was remembered unless the write actually happened. Verify
+  with `opencode-desktop10 context status` or by reading the file.
+- Update an existing checkpoint or work-log entry when it is wrong; keep one
+  current truth rather than accumulating contradictions.
+- Ask before deleting or rewriting unrelated user-authored history, not before
+  adding or correcting the agent's own durable notes.
+- Put large evidence in a separate file and link it; do not fill `STATE.md` or
+  the hot transcript with raw output.
+
 ## Commands
 
 ```sh

@@ -39,6 +39,23 @@ opencode-desktop10 context check    # fail if the handoff is unhealthy
 Run `context check` before `compact`, and `context brief` after compaction or
 when starting a fresh session.
 
+## Notifications
+
+The `notify` MCP server in `~/coding/projects/macos-notify-mcp` sends a
+non-blocking macOS banner through `terminal-notifier` when installed, with an
+`osascript` fallback. It has `notify` and `notification_status` tools. Use it
+for finished long tasks, blockers, and time-sensitive findings, not every scan.
+See [NOTIFICATIONS.md](NOTIFICATIONS.md) for the comparison and caveats.
+
+## Memory updates
+
+Durable memory updates are part of normal work. The agent writes `STATE.md` and
+`WORKLOG.md` immediately when a decision, blocker, exact identifier, or next
+action appears, and verifies the write instead of claiming it. See the memory
+policy in [CONTEXT.md](CONTEXT.md).
+
+## Runtime
+
 This setup expects ten macOS desktops, yabai, and a paired Helium Browse MCP
 browser (`helium-hera` on this Mac). The OpenCode session and timer are stored
 by OpenCode. Their local IDs, the window cache, work notes, and login log live
