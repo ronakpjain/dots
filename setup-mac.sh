@@ -275,6 +275,10 @@ link "$DOTS/macconfig/borders"      "$HOME_DIR/.config/borders"
 
 # OpenCode
 link "$DOTS/macconfig/opencode"     "$HOME_DIR/.config/opencode"
+DESKTOP10="$DOTS/macconfig/opencode/desktop10"
+DESKTOP10_STATE="$HOME_DIR/.local/share/opencode/desktop10"
+link "$DESKTOP10/opencode-desktop10" "$HOME_DIR/.local/bin/opencode-desktop10"
+link "$DESKTOP10/place-window.py"   "$DESKTOP10_STATE/place-window.py"
 
 # Pi
 link "$DOTS/pi"                     "$HOME_DIR/.pi"
@@ -334,6 +338,16 @@ if [ -d "/Applications/Hammerspoon.app" ]; then
     ok "Hammerspoon installed (launch at login via System Settings)"
 else
     warn "Hammerspoon.app not found in /Applications"
+fi
+
+# Restore the Desktop 10 login job where its OpenCode session already exists.
+if [ -s "$DESKTOP10_STATE/session-id" ] && [ -s "$DESKTOP10_STATE/automation-id" ]; then
+    DESKTOP10_JOB="com.ronak.opencode-desktop10"
+    DESKTOP10_PLIST="$HOME_DIR/Library/LaunchAgents/$DESKTOP10_JOB.plist"
+    link "$DESKTOP10/$DESKTOP10_JOB.plist" "$DESKTOP10_PLIST"
+    if ! launchctl print "gui/$UID/$DESKTOP10_JOB" >/dev/null 2>&1; then
+        launchctl bootstrap "gui/$UID" "$DESKTOP10_PLIST"
+    fi
 fi
 
 # ═══════════════════════════════════════════════════════

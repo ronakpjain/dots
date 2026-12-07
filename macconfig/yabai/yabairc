@@ -4,6 +4,7 @@ sudo -n /opt/homebrew/bin/yabai --load-sa
 
 yabai -m signal --add event=space_changed action="wid=\$(yabai -m query --windows --space | jq -r '.[0].id // empty'); [ -z \"\$wid\" ] || yabai -m window --focus \"\$wid\""
 yabai -m signal --add event=display_changed action="wid=\$(yabai -m query --windows --space | jq -r '.[0].id // empty'); [ -z \"\$wid\" ] || yabai -m window --focus \"\$wid\""
+yabai -m signal --add label=opencode-desktop10 event=space_changed action='if [ "$YABAI_SPACE_INDEX" = 10 ] && [ -s "$HOME/.local/share/opencode/desktop10/session-id" ]; then "$HOME/.local/bin/opencode-desktop10" place-window; fi'
 
 yabai -m signal --add event=window_destroyed action="yabai -m query --windows --window &> /dev/null || yabai -m window --focus first"
 yabai -m signal --add event=application_terminated action="yabai -m query --windows --window &> /dev/null || yabai -m window --focus first"

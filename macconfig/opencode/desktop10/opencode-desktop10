@@ -1,0 +1,58 @@
+#!/bin/sh
+
+set -eu
+
+state="$HOME/.local/share/opencode/desktop10"
+opencode=/opt/homebrew/bin/opencode
+jq=/opt/homebrew/bin/jq
+
+usage() {
+    cat <<'EOF'
+Usage: opencode-desktop10 open|status|pause|resume|compact|place-window
+       opencode-desktop10 prompt "Task for the background session"
+       opencode-desktop10 prompt < task.txt
+EOF
+}
+
+case "${1:-}" in
+    open)
+        exec "$opencode" "$HOME" --session "$(cat "$state/session-id")"
+        ;;
+    compact)
+        exec "$opencode" api post "/api/session/$(cat "$state/session-id")/compact" --data '{}'
+        ;;
+    place-window)
+        [ "$#" -eq 1 ] || { usage >&2; exit 2; }
+        PATH=/opt/homebrew/bin:/usr/bin:/bin
+        export PATH
+        exec /opt/homebrew/bin/python3 "$state/place-window.py"
+        ;;
+    status|pause|resume)
+        endpoint="/api/experimental/automation/$(cat "$state/automation-id")"
+        if [ "$1" = status ]; then
+            exec "$opencode" api get "$endpoint"
+        fi
+        exec "$opencode" api post "$endpoint/$1"
+        ;;
+    prompt)
+        shift
+        case "$#" in
+            0) text=$(cat) ;;
+            1) text=$1 ;;
+            *) usage >&2; exit 2 ;;
+        esac
+        if [ -z "$text" ]; then
+            printf '%s\n' 'A prompt is required.' >&2
+            exit 2
+        fi
+        body=$("$jq" -nc --arg text "$text" '{text:$text,delivery:"queue"}')
+        exec "$opencode" api post "/api/session/$(cat "$state/session-id")/prompt" --data "$body"
+        ;;
+    -h|--help)
+        usage
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
