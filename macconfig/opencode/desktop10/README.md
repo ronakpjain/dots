@@ -15,9 +15,14 @@ opencode-desktop10 review  # Open the review INDEX.md (also alt-n via skhd)
 ```
 
 `opencode-desktop10 review` syncs the queue first. A launchd watcher also
-watches the review folder, reads the `**Status:**` fields you edit, archives
-items marked `queued for deletion`, and reflects other status changes back into
-`INDEX.md`.
+watches the review folder and reads the `**Status:**` fields you edit:
+
+- `open` — active in the queue.
+- `done` — completed; stays visible in `INDEX.md`.
+- `archive` — moves the item to `archive/` and removes its row.
+- `queued for deletion` / `deleted` — aliases for `archive`.
+
+Other statuses are reflected back into `INDEX.md`.
 
 Internal commands used by automation and hooks—`place-window`, `context`,
 `compact`, and `review sync`—remain available but are not part of the normal

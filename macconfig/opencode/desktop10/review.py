@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Keep the Desktop 10 review queue in sync with edits to its Markdown files.
 
-The user edits status fields; this script reads those edits and archives items
-marked "queued for deletion". It also reflects item status changes back into
-INDEX.md. The launchd job runs it on folder changes; `review` and `review list`
+The user edits status fields; this script reads those edits. `done` stays in
+INDEX, `archive` (and its aliases) moves the item out, and other statuses are
+reflected back into INDEX.md. The launchd job runs it on folder changes; `review` and `review list`
 run it before doing anything else.
 """
 
@@ -27,7 +27,7 @@ ITEMS = REVIEW / "items"
 ARCHIVE = REVIEW / "archive"
 ROW = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|")
 STATUS = re.compile(r"\*\*Status:\*\*\s*(.+)")
-QUEUED = {"queued for deletion", "deleted"}
+ARCHIVE_STATUSES = {"archive", "archived", "queued for deletion", "deleted"}
 
 
 def entries():
@@ -100,14 +100,30 @@ def sync():
 
     for entry in active:
         file_status = item_status(entry)
-        queued = entry["status"].lower() in QUEUED or (
-            file_status is not None and file_status.lower() in QUEUED
-        )
-        if queued:
+        index_status = entry["status"]
+        if (
+            index_status.lower() in ARCHIVE_STATUSES
+            or (file_status is not None and file_status.lower() in ARCHIVE_STATUSES)
+        ):
             selected.append(entry)
-        elif file_status and file_status.lower() != entry["status"].lower():
-            lines[entry["line"]] = set_index_status(lines[entry["line"]], file_status)
-            changed = True
+            continue
+
+        if file_status and file_status.lower() != index_status.lower():
+            # Prefer the non-open status; otherwise the file is authoritative.
+            if file_status.lower() == "open" and index_status.lower() != "open":
+                source = (REVIEW / entry["path"]).resolve()
+                if source.is_file():
+                    text = source.read_text()
+                    text = STATUS.sub(f"**Status:** {index_status}", text, count=1)
+                    source.write_text(text)
+            else:
+                lines[entry["line"]] = set_index_status(lines[entry["line"]], file_status)
+                changed = True
+        elif file_status is None and index_status:
+            source = (REVIEW / entry["path"]).resolve()
+            if source.is_file():
+                text = f"**Status:** {index_status}\n\n" + source.read_text()
+                source.write_text(text)
 
     for entry in selected:
         target = archive(entry)
