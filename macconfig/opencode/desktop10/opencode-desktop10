@@ -8,10 +8,11 @@ jq=/opt/homebrew/bin/jq
 
 usage() {
     cat <<'EOF'
-Usage: opencode-desktop10 open|status|pause|resume|compact|place-window|context
+Usage: opencode-desktop10 open|status|pause|resume|compact|place-window|context|review
        opencode-desktop10 prompt "Task for the background session"
        opencode-desktop10 prompt < task.txt
        opencode-desktop10 context status|brief|check
+       opencode-desktop10 review   # Open the review INDEX.md
 EOF
 }
 
@@ -33,6 +34,9 @@ case "${1:-}" in
         PATH=/opt/homebrew/bin:/usr/bin:/bin
         export PATH
         exec /opt/homebrew/bin/python3 "$state/context.py" "$@"
+        ;;
+    review)
+        exec /usr/bin/open "$HOME/Documents/OpenCode Review/INDEX.md"
         ;;
     status|pause|resume)
         endpoint="/api/experimental/automation/$(cat "$state/automation-id")"
