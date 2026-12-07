@@ -1,5 +1,11 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    { "action": "mac-messages_tool_send_message", "resource": "*", "effect": "deny" },
+    { "action": "apple-calendar_create_event", "resource": "*", "effect": "deny" },
+    { "action": "apple-calendar_update_event", "resource": "*", "effect": "deny" },
+    { "action": "apple-calendar_delete_event", "resource": "*", "effect": "deny" }
+  ],
   "mcp": {
     "servers": {
       "browse": {
@@ -31,6 +37,22 @@
         "environment": {
           "APPLE_MAIL_MCP_MODE": "read_only"
         }
+      },
+      "apple-calendar": {
+        "type": "local",
+        "command": [
+          "/opt/homebrew/bin/node",
+          "/Users/ronak/coding/projects/apple-calendar-mcp/dist/index.js"
+        ],
+        "cwd": "/Users/ronak"
+      },
+      "mac-messages": {
+        "type": "local",
+        "command": [
+          "/opt/homebrew/bin/uvx",
+          "mac-messages-mcp"
+        ],
+        "cwd": "/Users/ronak"
       },
       "cloudflare": {
         "type": "remote",
