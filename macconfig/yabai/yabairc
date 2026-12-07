@@ -1,3 +1,6 @@
+# New-window Space switching is controlled by macOS, not yabai:
+# setup-mac.sh disables workspaces-auto-swoosh and mru-spaces in com.apple.dock.
+
 # ── Signals ──────────────────────────────────────────────
 yabai -m signal --add event=dock_did_restart action="sudo -n /opt/homebrew/bin/yabai --load-sa"
 sudo -n /opt/homebrew/bin/yabai --load-sa

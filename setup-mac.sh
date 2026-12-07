@@ -385,6 +385,12 @@ defaults write com.apple.desktopservices DSDontWriteNetworkStores -bool true
 # Auto-hide Dock
 defaults write com.apple.dock autohide -bool true
 
+# Don't jump to an app's other Space when activating or opening a window
+defaults write com.apple.dock workspaces-auto-swoosh -bool false
+
+# Keep Space order stable for yabai instead of MRU reordering
+defaults write com.apple.dock mru-spaces -bool false
+
 # Make Dock only appear after 10 seconds of hovering at the screen edge
 defaults write com.apple.dock autohide-delay -float 10
 
