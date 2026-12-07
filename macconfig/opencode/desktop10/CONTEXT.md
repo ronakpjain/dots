@@ -121,10 +121,11 @@ agent go in `~/Documents/OpenCode Review/`:
 - Create `items/YYYY-MM-DD-short-slug.md` with what it is, why it may matter,
   the requested action, and source links.
 - Add a row to `INDEX.md`.
-- If the item genuinely needs attention, send a `notify` banner with
-  `open_url` pointing at the queue, for example
-  `file:///Users/ronak/Documents/OpenCode%20Review/INDEX.md`. Do not notify for
-  every item.
+- For research or explanatory answers, write the item and send a `notify`
+  banner whose `open_url` opens the review folder
+  (`file:///Users/ronak/Documents/OpenCode%20Review/`). Keep the chat reply to a
+  one-line pointer instead of repeating the answer.
+- For optional queue items, notify only when they genuinely need attention.
 - Never move an item to `archive/` on the user's behalf; they decide when it is
   reviewed.
 

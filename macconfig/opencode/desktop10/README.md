@@ -50,9 +50,10 @@ security changes, login/2FA, or a decision only you can make.
 
 Non-blocking findings and drafts that need your attention go in
 `~/Documents/OpenCode Review/`. Start with `INDEX.md`; each item has a summary,
-why it matters, the requested action, and sources. The queue is optional
-reading, not a permission gate. The agent notifies only when an item genuinely
-needs your attention.
+why it matters, the requested action, and sources. Research and explanatory
+answers are filed here and announced with a notification that opens the folder;
+chat keeps only a short pointer. The queue is optional reading, not a permission
+gate.
 
 ## Native app access
 
