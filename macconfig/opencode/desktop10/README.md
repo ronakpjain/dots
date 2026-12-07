@@ -16,10 +16,15 @@ opencode-desktop10 review   # Open the review INDEX.md (also alt-n via skhd)
 opencode-desktop10 review list
 opencode-desktop10 review done <title-or-fragment>
 opencode-desktop10 review clean   # fzf multi-select; moves items to archive/
+opencode-desktop10 review queue <title-or-fragment>
+opencode-desktop10 review purge
+opencode-desktop10 review status <status> <title-or-fragment>
 ```
 
 `review done` and `review clean` move the Markdown item into `archive/` and
-remove its row from `INDEX.md`.
+remove its row from `INDEX.md`. `review queue` sets the item's metadata status
+to `queued for deletion`; `review purge` archives every item with that status.
+`review status` sets any other status.
 ## Context management
 
 The chat transcript is hot, lossy context. The durable handoff is a small set

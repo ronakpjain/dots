@@ -72,6 +72,36 @@ def remove_rows(lines, selected):
     return [line for number, line in enumerate(lines) if number not in indices]
 
 
+def set_status(entry, status):
+    status = status.strip()
+    if not status or "|" in status or "\n" in status or "\r" in status:
+        raise SystemExit("review: invalid status")
+    source = (REVIEW / entry["path"]).resolve()
+    if not source.is_file():
+        raise SystemExit(f"review: missing item file: {entry['path']}")
+    text = source.read_text()
+    if STATUS.search(text):
+        text = STATUS.sub(f"**Status:** {status}", text, count=1)
+    else:
+        text = f"**Status:** {status}\n\n" + text
+    source.write_text(text)
+
+    lines = INDEX.read_text().splitlines()
+    line = lines[entry["line"]]
+    lines[entry["line"]] = re.sub(
+        r"^(\|\s*)[^|]+?(\s*\|)",
+        lambda match: f"{match.group(1)}{status}{match.group(2)}",
+        line,
+        count=1,
+    )
+    INDEX.write_text("\n".join(lines) + "\n")
+    print(f"status: {entry['title']} -> {status}")
+
+
+def queued_for_deletion():
+    return [entry for entry in entries() if entry["status"].lower() == "queued for deletion"]
+
+
 def finish(selected):
     lines = INDEX.read_text().splitlines()
     for entry in selected:
@@ -141,10 +171,27 @@ def main(argv=None):
     if command == "clean":
         clean()
         return 0
+    if command == "status":
+        if len(args) < 2:
+            raise SystemExit("review: status needs STATUS and a title or filename fragment")
+        set_status(find(" ".join(args[1:])), args[0])
+        return 0
+    if command == "queue":
+        if not args:
+            raise SystemExit("review: queue needs a title or filename fragment")
+        set_status(find(" ".join(args)), "queued for deletion")
+        return 0
+    if command == "purge":
+        selected = queued_for_deletion()
+        if not selected:
+            print("review: nothing queued for deletion")
+            return 0
+        finish(selected)
+        return 0
     if command == "open":
         subprocess.run(["/usr/bin/open", str(INDEX)], check=True)
         return 0
-    raise SystemExit(f"review: unknown command {command!r} (open, list, done, clean)")
+    raise SystemExit(f"review: unknown command {command!r} (open, list, done, clean, status, queue, purge)")
 
 
 if __name__ == "__main__":
