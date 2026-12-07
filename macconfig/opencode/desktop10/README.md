@@ -1,10 +1,10 @@
 # OpenCode on Desktop 10
 
-`setup-mac.sh` links the `opencode-desktop10` command. If the background
-session and timer are already registered on this Mac, it also loads the
-login job. The job opens Helium if needed, creates the dedicated Browse MCP
-window on Desktop 10, and returns to the previous desktop. If the window
-is already open, the job leaves the current desktop alone.
+`setup-mac.sh` links the `opencode-desktop10` command and its Python helpers.
+If the background session and timer are already registered on this Mac, it also
+loads the login job. The job opens Helium if needed, creates the dedicated
+Browse MCP window on Desktop 10, and returns to the previous desktop. If the
+window is already open, the job leaves the current desktop alone.
 
 ```sh
 opencode-desktop10 open
@@ -13,6 +13,31 @@ opencode-desktop10 status
 opencode-desktop10 pause  # Resume with opencode-desktop10 resume.
 opencode-desktop10 compact
 ```
+
+## Context management
+
+The chat transcript is hot, lossy context. The durable handoff is a small set
+of files in `~/.local/share/opencode/desktop10/work/`:
+
+- `PRIORITIES.md` — what the session should work on.
+- `STATE.md` — current goal, method, decisions, blockers, and next action.
+  Kept under 25 lines.
+- `WORKLOG.md` — append-only results with source links.
+- other `*.md` files — cold evidence and drafts linked from the work log.
+
+This follows the useful parts of OpenClaw and Hermes: keep memory small and
+curated, separate durable notes from the model window, checkpoint with exact
+identifiers before compaction, and start new sessions at natural boundaries.
+See [CONTEXT.md](CONTEXT.md) for the research and rules.
+
+```sh
+opencode-desktop10 context status   # sizes, line count, latest entry
+opencode-desktop10 context brief    # bounded reload block after compaction
+opencode-desktop10 context check    # fail if the handoff is unhealthy
+```
+
+Run `context check` before `compact`, and `context brief` after compaction or
+when starting a fresh session.
 
 This setup expects ten macOS desktops, yabai, and a paired Helium Browse MCP
 browser (`helium-hera` on this Mac). The OpenCode session and timer are stored

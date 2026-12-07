@@ -8,9 +8,10 @@ jq=/opt/homebrew/bin/jq
 
 usage() {
     cat <<'EOF'
-Usage: opencode-desktop10 open|status|pause|resume|compact|place-window
+Usage: opencode-desktop10 open|status|pause|resume|compact|place-window|context
        opencode-desktop10 prompt "Task for the background session"
        opencode-desktop10 prompt < task.txt
+       opencode-desktop10 context status|brief|check
 EOF
 }
 
@@ -26,6 +27,12 @@ case "${1:-}" in
         PATH=/opt/homebrew/bin:/usr/bin:/bin
         export PATH
         exec /opt/homebrew/bin/python3 "$state/place-window.py"
+        ;;
+    context)
+        shift
+        PATH=/opt/homebrew/bin:/usr/bin:/bin
+        export PATH
+        exec /opt/homebrew/bin/python3 "$state/context.py" "$@"
         ;;
     status|pause|resume)
         endpoint="/api/experimental/automation/$(cat "$state/automation-id")"

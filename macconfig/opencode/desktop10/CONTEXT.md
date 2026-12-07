@@ -1,0 +1,111 @@
+# Context management for the Desktop 10 agent
+
+This session is a long-running personal agent. It wakes on a timer, does one
+bounded piece of work, and goes back to sleep. The chat transcript cannot be
+the only memory: OpenCode compacts a long session by replacing older history
+with a lossy summary, keeping only the most recent ~15k tokens verbatim. Any
+decision, pending request, or exact identifier that exists only in the
+transcript can disappear.
+
+The durable context is therefore a small set of files in the state directory:
+
+| Layer | File | Purpose |
+| --- | --- | --- |
+| Intent | `PRIORITIES.md` | User-owned goals and open questions. |
+| Checkpoint | `STATE.md` | Current goal, method, decisions, blockers, next action. Under 25 lines. |
+| Episodic index | `WORKLOG.md` | Append-only record of meaningful results, with source links. |
+| Cold evidence | other `*.md` files | Commands, research notes, drafts, raw evidence linked from the work log. |
+| Hot context | chat transcript | Disposable working memory; compaction may rewrite it. |
+
+## What OpenClaw does
+
+- **Separates context from memory.** Context is what is in the model window;
+  memory is stored on disk and reloaded later. OpenClaw exposes the prompt
+  budget with `/context`, `/context list`, and `/context detail`, and injects
+  workspace files such as `AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `USER.md`,
+  and `BOOTSTRAP.md` at session start.
+- **Uses a fixed checkpoint schema.** When a request reaches the smaller of 85%
+  of the window or the window minus the output reserve, compaction replaces
+  older history with one checkpoint plus at least ~20k recent tokens. The
+  checkpoint always has the same headings: Goal, Pending asks, In progress,
+  Next, Done, Decisions, Constraints, Exact identifiers, and Unverified. Exact
+  paths, commands, URLs, IDs, and error strings are copied character for
+  character. Later compactions update the checkpoint in place.
+- **Flushes memory before compaction.** The agent is reminded to save important
+  notes to durable files first.
+- **Prunes tool output, not conversation.** Old tool results are trimmed or
+  cleared first (for example, results over 4k characters keep only their first
+  and last 1.5k characters), while the last three assistant turns and the
+  bootstrap files are protected. The full original transcript is still stored.
+
+Source: <https://docs.openclaw.ai/concepts/context>,
+<https://docs.openclaw.ai/concepts/compaction>,
+<https://docs.openclaw.ai/concepts/session-pruning>.
+
+## What Hermes does
+
+- **Keeps memory deliberately small and curated.** `MEMORY.md` is capped at
+  ~2,200 characters and `USER.md` at ~1,375 characters. When a write would
+  exceed the cap, the memory tool returns an error and the agent must
+  consolidate or remove something first. Memory does not silently grow.
+- **Injects a frozen snapshot.** Memory is rendered into the system prompt once
+  at session start. Writes during a session persist to disk immediately but are
+  not visible to that running session; they appear at the next session start.
+  This preserves the prompt cache.
+- **Treats session boundaries as part of the design.** A finished task, a topic
+  change, or the start of a day is a good time to start a new session. The new
+  session reads the updated memory and starts cheap; `session_search` recovers
+  old detail when it is actually needed.
+
+Source: <https://hermes-agent.nousresearch.com/docs/user-guide/features/memory>.
+
+## How OpenCode behaves
+
+OpenCode's automatic compaction is on by default. It summarizes the entire
+conversation and keeps about 15,000 recent tokens beside the summary. The
+default free-space buffer is 15% (at least 16k tokens). Compaction is lossy;
+manual compaction is always available and works even when automatic compaction
+is disabled.
+
+Source: <https://opencode.ai/docs/compaction>.
+
+## Rules for this session
+
+1. **Read the durable layer first.** At the start of a scan, read
+   `PRIORITIES.md` and `STATE.md`. Read `WORKLOG.md` only for details that
+   matter to the current task.
+2. **Write the checkpoint, not a diary.** Update `STATE.md` in place at the end
+   of every substantive run. Keep the goal, current method, decisions,
+   blockers, exact identifiers, and one concrete next action. Stay under 25
+   lines; consolidate instead of appending.
+3. **Log only meaningful results.** Put results and next steps in
+   `WORKLOG.md` with source links. Do not log routine checks or duplicate the
+   checkpoint.
+4. **Keep evidence cold.** Long page dumps, command transcripts, and drafts go
+   in separate files; the work log links them. This mirrors tool-result
+   pruning: the hot context should contain the conclusion, not the raw output.
+5. **Flush before compacting.** Before `opencode-desktop10 compact`, make sure
+   `STATE.md` reflects the current work and run
+   `opencode-desktop10 context check`. Manual compaction is safe only when the
+   durable handoff is current.
+6. **Reload after compaction or a fresh session.** Run
+   `opencode-desktop10 context brief`. It prints the priorities, checkpoint,
+   recent work-log entries, and evidence file names in one bounded block.
+7. **Start new sessions at natural boundaries.** When a task is finished or the
+   topic changes, prefer a fresh session over letting one transcript grow for
+   days. The files carry the continuity.
+8. **Never put secrets in these files.** They live outside the repository but
+   may be backed up or synced.
+
+## Commands
+
+```sh
+opencode-desktop10 context status          # sizes, line count, latest entry
+opencode-desktop10 context brief           # compact reload block
+opencode-desktop10 context brief --entries 3
+opencode-desktop10 context check           # non-zero if the handoff is unhealthy
+```
+
+The implementation is in `context.py`. It reads `PRIORITIES.md`, `STATE.md`,
+`WORKLOG.md`, and other `*.md` evidence files from
+`~/.local/share/opencode/desktop10/work/`.

@@ -279,6 +279,7 @@ DESKTOP10="$DOTS/macconfig/opencode/desktop10"
 DESKTOP10_STATE="$HOME_DIR/.local/share/opencode/desktop10"
 link "$DESKTOP10/opencode-desktop10" "$HOME_DIR/.local/bin/opencode-desktop10"
 link "$DESKTOP10/place-window.py"   "$DESKTOP10_STATE/place-window.py"
+link "$DESKTOP10/context.py"       "$DESKTOP10_STATE/context.py"
 
 # Pi
 link "$DOTS/pi"                     "$HOME_DIR/.pi"
