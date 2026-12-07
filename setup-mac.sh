@@ -284,6 +284,16 @@ link "$DESKTOP10/opencode-desktop10" "$HOME_DIR/.local/bin/opencode-desktop10"
 link "$DESKTOP10/place-window.py"   "$DESKTOP10_STATE/place-window.py"
 link "$DESKTOP10/context.py"       "$DESKTOP10_STATE/context.py"
 
+# Native Mail access for OpenCode (read-only MCP)
+if ! command_exists apple-mail-mcp; then
+    if command_exists npm; then
+        info "Installing apple-mail-mcp..."
+        npm install -g apple-mail-mcp@2.20.72
+    else
+        warn "npm not found; apple-mail MCP will be unavailable"
+    fi
+fi
+
 # Pi
 link "$DOTS/pi"                     "$HOME_DIR/.pi"
 

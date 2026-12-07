@@ -22,6 +22,16 @@
         ],
         "cwd": "/Users/ronak"
       },
+      "apple-mail": {
+        "type": "local",
+        "command": [
+          "/opt/homebrew/bin/apple-mail-mcp"
+        ],
+        "cwd": "/Users/ronak",
+        "environment": {
+          "APPLE_MAIL_MCP_MODE": "read_only"
+        }
+      },
       "cloudflare": {
         "type": "remote",
         "url": "https://mcp.cloudflare.com/mcp"
