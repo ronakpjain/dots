@@ -285,6 +285,7 @@ link "$DESKTOP10/place-window.py"   "$DESKTOP10_STATE/place-window.py"
 link "$DESKTOP10/context.py"       "$DESKTOP10_STATE/context.py"
 link "$DESKTOP10/review.py"       "$DESKTOP10_STATE/review.py"
 link "$DESKTOP10/review-nvim.sh"  "$DESKTOP10_STATE/review-nvim.sh"
+link "$DESKTOP10/run-and-close.sh" "$DESKTOP10_STATE/run-and-close.sh"
 
 # Native Mail access for OpenCode (read-only MCP)
 if ! command_exists apple-mail-mcp; then
