@@ -14,9 +14,21 @@ block waiting for a reply.
 | Native `UNUserNotificationCenter` | Proper app identity, permissions, actions | Requires a bundled and signed app; not practical for a CLI/MCP helper | App integrations |
 
 Decision: the `macos-notify` MCP server uses `terminal-notifier` when it is
-available and falls back to `osascript`. It exposes only a non-blocking
-`notify` tool plus `notification_status`. Interactive approval stays in chat,
-where the user can answer without the agent holding a blocking process.
+available and falls back to `osascript` for basic banners. Interactive approval
+stays opt-in and time-bounded so an unattended scan cannot hang forever.
+
+## What the MCP exposes
+
+- `notify` — title, subtitle, sound, group, click target (`open_url`), and
+  one-shot scheduling (`delay` or `at`). Basic banners work with AppleScript;
+  click targets and scheduling require terminal-notifier.
+- `ask` — 1–4 action buttons or a text reply field, with a mandatory 1–600
+  second timeout. Requires terminal-notifier and blocks the tool call until the
+  user responds or the timeout expires.
+- `manage_notifications` — list delivered or pending notifications, remove a
+  group, or remove all. Requires terminal-notifier.
+- `notification_status` — available backend, supported features, and
+  `terminal-notifier -diagnose` output.
 
 ## Operational caveats
 
@@ -24,6 +36,11 @@ where the user can answer without the agent holding a blocking process.
   root launchd daemon or a plain SSH session.
 - The first notification may require approving the sender in System Settings →
   Notifications. An OS upgrade or migration can reset that permission.
+- On a fresh Homebrew install, terminal-notifier may report "Notifications are
+  not allowed for this application" before its app bundle is registered. Launch
+  it once with
+  `open -n "$(brew --prefix terminal-notifier)/terminal-notifier.app" --args -message "Allow notifications"`,
+  approve it, then confirm with `terminal-notifier -diagnose`.
 - Focus modes and Scheduled Summary suppress or defer banners silently.
 - Notification Center can crash; `killall NotificationCenter` restarts it.
 - `terminal-notifier -diagnose` reports authorization, alert style, sound,

@@ -41,11 +41,13 @@ when starting a fresh session.
 
 ## Notifications
 
-The `notify` MCP server in `~/coding/projects/macos-notify-mcp` sends a
-non-blocking macOS banner through `terminal-notifier` when installed, with an
-`osascript` fallback. It has `notify` and `notification_status` tools. Use it
-for finished long tasks, blockers, and time-sensitive findings, not every scan.
-See [NOTIFICATIONS.md](NOTIFICATIONS.md) for the comparison and caveats.
+The `notify` MCP server in `~/coding/projects/macos-notify-mcp` sends macOS
+banners through `terminal-notifier`, with an `osascript` fallback. It supports
+click targets, scheduling, list/remove, and an optional `ask` tool for blocking
+approval buttons or a reply field with a hard timeout. Tools: `notify`, `ask`,
+`manage_notifications`, and `notification_status`. Use it for finished long
+tasks, blockers, and time-sensitive findings, not every scan. See
+[NOTIFICATIONS.md](NOTIFICATIONS.md) for the comparison and permission caveats.
 
 ## Memory updates
 
