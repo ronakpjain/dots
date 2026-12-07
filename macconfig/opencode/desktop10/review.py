@@ -12,7 +12,6 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -142,14 +141,14 @@ def sync():
 
 
 def open_index():
-    nvim = shutil.which("nvim") or "/opt/homebrew/bin/nvim"
+    wrapper = Path(__file__).with_name("review-nvim.sh")
     script = f"""
 on run argv
     set targetPath to item 1 of argv
     tell application "Ghostty"
         activate
         set cfg to new surface configuration
-        set initial input of cfg to "{nvim} -- " & quoted form of targetPath & "; exit" & linefeed
+        set command of cfg to "{wrapper} " & quoted form of targetPath
         new window with configuration cfg
     end tell
 end run
