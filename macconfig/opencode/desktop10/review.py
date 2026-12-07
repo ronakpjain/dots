@@ -77,14 +77,17 @@ def archive(entry):
         return None
     ARCHIVE.mkdir(exist_ok=True)
     target = ARCHIVE / source.name
-    if target.exists():
-        stamp = dt.datetime.now().strftime("%Y-%m-%d-%H%M%S")
-        target = ARCHIVE / f"{source.stem}-{stamp}{source.suffix}"
     text = source.read_text()
     if STATUS.search(text):
         text = STATUS.sub("**Status:** archived", text, count=1)
     else:
         text = "**Status:** archived\n\n" + text
+    if target.exists():
+        if target.read_text() == text:
+            source.unlink()
+            return target
+        stamp = dt.datetime.now().strftime("%Y-%m-%d-%H%M%S")
+        target = ARCHIVE / f"{source.stem}-{stamp}{source.suffix}"
     target.write_text(text)
     source.unlink()
     return target
