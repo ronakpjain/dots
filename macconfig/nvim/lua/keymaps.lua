@@ -457,8 +457,43 @@ function M.setup()
 	end, { desc = "Dropbar: Select next context" })
 
 	-- LSP
+	local function markdown_target()
+		local line = vim.api.nvim_get_current_line()
+		local cursor = vim.api.nvim_win_get_cursor(0)[2] + 1
+		local init = 1
+		while true do
+			local start, finish, _, destination = line:find("%[([^%]]*)%]%(([^%)]+)%)", init)
+			if not start then
+				return nil
+			end
+			if cursor >= start and cursor <= finish then
+				destination = destination:gsub("^<", ""):gsub(">$", "")
+				destination = destination:gsub("%%(%x%x)", function(hex)
+					return string.char(tonumber(hex, 16))
+				end)
+				if destination:match("^%a[%w+.-]*:") then
+					return destination
+				end
+				destination = destination:gsub("#.*$", "")
+				return vim.fs.normalize(vim.fs.joinpath(vim.fs.dirname(vim.api.nvim_buf_get_name(0)), destination))
+			end
+			init = finish + 1
+		end
+	end
+
 	vim.keymap.set("n", "gd", function()
+		local before = vim.api.nvim_buf_get_name(0)
 		vim.lsp.buf.definition()
+		if vim.bo.filetype:match("^markdown") then
+			vim.defer_fn(function()
+				if vim.api.nvim_buf_get_name(0) == before then
+					local target = markdown_target()
+					if target then
+						vim.ui.open(target)
+					end
+				end
+			end, 200)
+		end
 	end, { desc = "LSP: Go to definition" })
 
 	-- markdown-plus.nvim installs a buffer-local `gd` mapping for following links.
