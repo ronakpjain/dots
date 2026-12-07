@@ -51,19 +51,20 @@ stays opt-in and time-bounded so an unattended scan cannot hang forever.
 
 ## When to notify
 
-Action-required situations are mandatory:
+Only notify when the user's action is genuinely required and the work cannot
+safely continue without it:
 
 - Login, 2FA, or a macOS permission dialog.
-- An approval or decision is needed.
-- A credential or piece of information is missing.
-- The task is blocked until the user acts.
-
-Also notify when a long-running task finishes and the user may not be watching,
-or when a scan finds something time-sensitive.
+- An irreversible or destructive action.
+- Publishing, messaging someone, or changing an account, payment, credential,
+  or security setting.
+- A decision only the user can make.
+- A credential or piece of information the agent cannot obtain.
 
 Put the required action in the message, for example "Approve the deploy in
-chat" rather than "Task blocked". Do not notify on every scan or routine
-completion; repeated alerts train the user to ignore them.
+chat" rather than "Task blocked". Do not notify for routine scans, ordinary
+completions, or work the agent can safely handle itself. Repeated alerts train
+the user to ignore them.
 
 ## Sources
 

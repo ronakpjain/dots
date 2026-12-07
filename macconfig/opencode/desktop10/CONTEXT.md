@@ -69,6 +69,19 @@ is disabled.
 
 Source: <https://opencode.ai/docs/compaction>.
 
+## Working style
+
+Default to action within the stated priorities and explicit requests. Make the
+smallest reversible change, verify it, and report what changed. Do not ask for
+permission for routine reads, research, drafts, local edits, commits, or
+reversible configuration.
+
+Pause and involve the user only when the action is genuinely irreversible or
+destructive, publishes or messages someone, changes an account, payment,
+credential, or security setting, requires login/2FA, or needs a decision only
+the user can make. If blocked, state exactly what is needed and continue with
+anything safe that does not depend on the answer.
+
 ## Rules for this session
 
 1. **Read the durable layer first.** At the start of a scan, read
@@ -105,8 +118,10 @@ agent go in `~/Documents/OpenCode Review/`:
 - Create `items/YYYY-MM-DD-short-slug.md` with what it is, why it may matter,
   the requested action, and source links.
 - Add a row to `INDEX.md`.
-- Send a `notify` banner with `open_url` pointing at the queue, for example
-  `file:///Users/ronak/Documents/OpenCode%20Review/INDEX.md`.
+- If the item genuinely needs attention, send a `notify` banner with
+  `open_url` pointing at the queue, for example
+  `file:///Users/ronak/Documents/OpenCode%20Review/INDEX.md`. Do not notify for
+  every item.
 - Never move an item to `archive/` on the user's behalf; they decide when it is
   reviewed.
 
@@ -115,13 +130,15 @@ answer; the review queue is for non-blocking material.
 
 ## Notification policy
 
-When the agent needs the user to do something, it must send a notification
-through the `notify` MCP before waiting. This covers login and 2FA prompts,
-permission dialogs, approvals or decisions, missing credentials or information,
-and any task that is blocked until the user acts. Put the required action in the
-message. Use `ask` only for a bounded decision or reply, never with an unbounded
-wait. Do not notify for routine scans; repeated alerts train the user to ignore
-them.
+Notify only when the user's action is genuinely required and the task cannot
+safely continue without it. That means login/2FA, a macOS permission dialog,
+an irreversible or destructive action, publishing or messaging someone, an
+account/payment/security change, missing credentials, or a decision only the
+user can make. Put the required action in the message.
+
+Do not notify for routine scans, ordinary completions, or work the agent can
+safely handle itself. Use `ask` only for a bounded decision or reply, never with
+an unbounded wait. Repeated alerts train the user to ignore them.
 
 ## Memory update policy
 

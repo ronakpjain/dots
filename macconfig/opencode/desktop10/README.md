@@ -39,12 +39,20 @@ opencode-desktop10 context check    # fail if the handoff is unhealthy
 Run `context check` before `compact`, and `context brief` after compaction or
 when starting a fresh session.
 
+## Working style
+
+Default to action. Routine reads, research, drafts, local edits, commits, and
+reversible configuration do not need permission. Pause only for genuinely
+irreversible or destructive actions, publishing or messaging, account/payment/
+security changes, login/2FA, or a decision only you can make.
+
 ## Review queue
 
 Non-blocking findings and drafts that need your attention go in
 `~/Documents/OpenCode Review/`. Start with `INDEX.md`; each item has a summary,
-why it matters, the requested action, and sources. The agent adds a queue entry
-and sends a notification with a link when something new is waiting.
+why it matters, the requested action, and sources. The queue is optional
+reading, not a permission gate. The agent notifies only when an item genuinely
+needs your attention.
 
 ## Notifications
 
@@ -52,10 +60,11 @@ The `notify` MCP server in `~/coding/projects/macos-notify-mcp` sends macOS
 banners through `terminal-notifier`, with an `osascript` fallback. It supports
 click targets, scheduling, list/remove, and an optional `ask` tool for blocking
 approval buttons or a reply field with a hard timeout. Tools: `notify`, `ask`,
-`manage_notifications`, and `notification_status`. Send a notification whenever
-the user must act—login, 2FA, permission, approval, missing information, or a
-blocked task—and include the action needed. Also use it for finished long tasks
-and time-sensitive findings, not every scan. See
+`manage_notifications`, and `notification_status`. Notify only when your action
+is genuinely required—login, 2FA, permission, an irreversible/destructive step,
+publishing, account/payment/security changes, or a decision only you can make—
+and include the action needed. Do not notify for routine scans or ordinary
+completions. See
 [NOTIFICATIONS.md](NOTIFICATIONS.md) for the comparison and permission caveats.
 
 ## Memory updates
