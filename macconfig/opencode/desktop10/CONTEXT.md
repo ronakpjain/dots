@@ -97,6 +97,22 @@ Source: <https://opencode.ai/docs/compaction>.
 8. **Never put secrets in these files.** They live outside the repository but
    may be backed up or synced.
 
+## Review queue
+
+Findings, drafts, and proposals that need a human look but do not block the
+agent go in `~/Documents/OpenCode Review/`:
+
+- Create `items/YYYY-MM-DD-short-slug.md` with what it is, why it may matter,
+  the requested action, and source links.
+- Add a row to `INDEX.md`.
+- Send a `notify` banner with `open_url` pointing at the queue, for example
+  `file:///Users/ronak/Documents/OpenCode%20Review/INDEX.md`.
+- Never move an item to `archive/` on the user's behalf; they decide when it is
+  reviewed.
+
+Blocking requests still use the notification policy below and wait for an
+answer; the review queue is for non-blocking material.
+
 ## Notification policy
 
 When the agent needs the user to do something, it must send a notification

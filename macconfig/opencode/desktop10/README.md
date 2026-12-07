@@ -39,6 +39,13 @@ opencode-desktop10 context check    # fail if the handoff is unhealthy
 Run `context check` before `compact`, and `context brief` after compaction or
 when starting a fresh session.
 
+## Review queue
+
+Non-blocking findings and drafts that need your attention go in
+`~/Documents/OpenCode Review/`. Start with `INDEX.md`; each item has a summary,
+why it matters, the requested action, and sources. The agent adds a queue entry
+and sends a notification with a link when something new is waiting.
+
 ## Notifications
 
 The `notify` MCP server in `~/coding/projects/macos-notify-mcp` sends macOS
