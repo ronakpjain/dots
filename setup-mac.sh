@@ -107,6 +107,9 @@ brew_install zoxide
 brew_install vivid
 brew_install tree
 
+# Notifications for OpenCode / personal agents
+brew_install terminal-notifier
+
 # Editors
 if nvim --version 2>/dev/null | head -1 | grep -q 'dev'; then
     ok "neovim nightly already installed"
