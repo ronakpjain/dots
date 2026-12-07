@@ -14,6 +14,14 @@
           "OPENCODE_BROWSER_RUNTIME": "auto-update"
         }
       },
+      "notify": {
+        "type": "local",
+        "command": [
+          "/opt/homebrew/bin/python3",
+          "/Users/ronak/coding/projects/macos-notify-mcp/server.py"
+        ],
+        "cwd": "/Users/ronak"
+      },
       "cloudflare": {
         "type": "remote",
         "url": "https://mcp.cloudflare.com/mcp"
