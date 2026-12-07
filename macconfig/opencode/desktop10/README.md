@@ -13,8 +13,13 @@ opencode-desktop10 status
 opencode-desktop10 pause  # Resume with opencode-desktop10 resume.
 opencode-desktop10 compact
 opencode-desktop10 review   # Open the review INDEX.md (also alt-n via skhd)
+opencode-desktop10 review list
+opencode-desktop10 review done <title-or-fragment>
+opencode-desktop10 review clean   # fzf multi-select; moves items to archive/
 ```
 
+`review done` and `review clean` move the Markdown item into `archive/` and
+remove its row from `INDEX.md`.
 ## Context management
 
 The chat transcript is hot, lossy context. The durable handoff is a small set
