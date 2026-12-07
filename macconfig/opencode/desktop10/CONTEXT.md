@@ -126,8 +126,10 @@ agent go in `~/Documents/OpenCode Review/`:
   (`file:///Users/ronak/Documents/OpenCode%20Review/INDEX.md`). Keep the chat reply to a
   one-line pointer instead of repeating the answer.
 - For optional queue items, notify only when they genuinely need attention.
-- Never move an item to `archive/` on the user's behalf; they decide when it is
-  reviewed.
+- A launchd watcher reads your status edits; items marked `queued for deletion`
+  are archived automatically and other status changes flow back into
+  `INDEX.md`.
+- Never archive an item before the user marks it; the watcher handles that.
 
 Blocking requests still use the notification policy below and wait for an
 answer; the review queue is for non-blocking material.

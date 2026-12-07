@@ -8,12 +8,8 @@ jq=/opt/homebrew/bin/jq
 
 usage() {
     cat <<'EOF'
-Usage: opencode-desktop10 open|status|pause|resume|compact|place-window|context|review
+Usage: opencode-desktop10 open|status|pause|resume|review
        opencode-desktop10 prompt "Task for the background session"
-       opencode-desktop10 prompt < task.txt
-       opencode-desktop10 context status|brief|check
-       opencode-desktop10 review [open|list|done QUERY|clean|queue QUERY|purge]
-       opencode-desktop10 review status STATUS QUERY
 EOF
 }
 

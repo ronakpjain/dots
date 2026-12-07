@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ronak.opencode-review-sync</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/bin/python3</string>
+        <string>/Users/ronak/.local/share/opencode/desktop10/review.py</string>
+        <string>sync</string>
+    </array>
+    <key>WatchPaths</key>
+    <array>
+        <string>/Users/ronak/Documents/OpenCode Review</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>2</integer>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>StandardOutPath</key>
+    <string>/Users/ronak/.local/share/opencode/desktop10/review-sync.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/ronak/.local/share/opencode/desktop10/review-sync.log</string>
+</dict>
+</plist>

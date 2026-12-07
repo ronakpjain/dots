@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""List, archive, and open items in the Desktop 10 review queue."""
+"""Keep the Desktop 10 review queue in sync with edits to its Markdown files.
+
+The user edits status fields; this script reads those edits and archives items
+marked "queued for deletion". It also reflects item status changes back into
+INDEX.md. The launchd job runs it on folder changes; `review` and `review list`
+run it before doing anything else.
+"""
 
 from __future__ import annotations
 
 import datetime as dt
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
 
 REVIEW = Path(
     os.environ.get(
@@ -19,9 +23,11 @@ REVIEW = Path(
     )
 )
 INDEX = REVIEW / "INDEX.md"
+ITEMS = REVIEW / "items"
 ARCHIVE = REVIEW / "archive"
 ROW = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|")
-STATUS = re.compile(r"\*\*Status:\*\*\s*\w+")
+STATUS = re.compile(r"\*\*Status:\*\*\s*(.+)")
+QUEUED = {"queued for deletion", "deleted"}
 
 
 def entries():
@@ -45,13 +51,30 @@ def entries():
     return out
 
 
+def item_status(entry):
+    source = (REVIEW / entry["path"]).resolve()
+    if not source.is_file():
+        return None
+    match = STATUS.search(source.read_text())
+    return match.group(1).strip() if match else None
+
+
+def set_index_status(line, status):
+    return re.sub(
+        r"^(\|\s*)[^|]+?(\s*\|)",
+        lambda match: f"{match.group(1)}{status}{match.group(2)}",
+        line,
+        count=1,
+    )
+
+
 def archive(entry):
     source = (REVIEW / entry["path"]).resolve()
     root = REVIEW.resolve()
     if not source.is_relative_to(root):
         raise SystemExit(f"review: refusing path outside review folder: {entry['path']}")
     if not source.is_file():
-        raise SystemExit(f"review: missing item file: {entry['path']}")
+        return None
     ARCHIVE.mkdir(exist_ok=True)
     target = ARCHIVE / source.name
     if target.exists():
@@ -61,137 +84,70 @@ def archive(entry):
     if STATUS.search(text):
         text = STATUS.sub("**Status:** archived", text, count=1)
     else:
-        text = text.rstrip() + "\n\n**Status:** archived\n"
+        text = "**Status:** archived\n\n" + text
     target.write_text(text)
     source.unlink()
     return target
 
 
-def remove_rows(lines, selected):
-    indices = {entry["line"] for entry in selected}
-    return [line for number, line in enumerate(lines) if number not in indices]
-
-
-def set_status(entry, status):
-    status = status.strip()
-    if not status or "|" in status or "\n" in status or "\r" in status:
-        raise SystemExit("review: invalid status")
-    source = (REVIEW / entry["path"]).resolve()
-    if not source.is_file():
-        raise SystemExit(f"review: missing item file: {entry['path']}")
-    text = source.read_text()
-    if STATUS.search(text):
-        text = STATUS.sub(f"**Status:** {status}", text, count=1)
-    else:
-        text = f"**Status:** {status}\n\n" + text
-    source.write_text(text)
-
+def sync():
+    if not INDEX.exists():
+        raise SystemExit(f"review: missing {INDEX}")
     lines = INDEX.read_text().splitlines()
-    line = lines[entry["line"]]
-    lines[entry["line"]] = re.sub(
-        r"^(\|\s*)[^|]+?(\s*\|)",
-        lambda match: f"{match.group(1)}{status}{match.group(2)}",
-        line,
-        count=1,
-    )
-    INDEX.write_text("\n".join(lines) + "\n")
-    print(f"status: {entry['title']} -> {status}")
+    active = entries()
+    selected = []
+    changed = False
 
+    for entry in active:
+        file_status = item_status(entry)
+        queued = entry["status"].lower() in QUEUED or (
+            file_status is not None and file_status.lower() in QUEUED
+        )
+        if queued:
+            selected.append(entry)
+        elif file_status and file_status.lower() != entry["status"].lower():
+            lines[entry["line"]] = set_index_status(lines[entry["line"]], file_status)
+            changed = True
 
-def queued_for_deletion():
-    return [entry for entry in entries() if entry["status"].lower() == "queued for deletion"]
-
-
-def finish(selected):
-    lines = INDEX.read_text().splitlines()
     for entry in selected:
         target = archive(entry)
-        print(f"archived: {entry['title']} -> {target.relative_to(REVIEW)}")
-    INDEX.write_text("\n".join(remove_rows(lines, selected)) + "\n")
+        if target:
+            print(f"archived: {entry['title']} -> {target.relative_to(REVIEW)}")
+
+    if selected:
+        indices = {entry["line"] for entry in selected}
+        lines = [line for number, line in enumerate(lines) if number not in indices]
+        changed = True
+
+    if changed:
+        INDEX.write_text("\n".join(lines) + "\n")
+    return len(selected), changed
 
 
-def find(query):
-    needle = query.lower()
-    matches = [
-        entry for entry in entries()
-        if needle in entry["title"].lower() or needle in entry["path"].lower()
-    ]
-    if not matches:
-        raise SystemExit(f"review: no match for {query!r}")
-    if len(matches) > 1:
-        print("review: ambiguous; matches:", file=sys.stderr)
-        for entry in matches:
-            print(f"  {entry['title']} ({entry['path']})", file=sys.stderr)
-        raise SystemExit(2)
-    return matches[0]
-
-
-def clean():
+def list_items():
     active = entries()
     if not active:
-        print("review: nothing to clean")
-        return
-    lines = [f"{entry['title']}\t{entry['path']}" for entry in active]
-    try:
-        result = subprocess.run(
-            ["fzf", "--multi", "--prompt=Archive review item> ", "--with-nth=1"],
-            input="\n".join(lines) + "\n",
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-    except FileNotFoundError:
-        raise SystemExit("review: fzf is not installed")
-    if result.returncode != 0:
-        print("review: cancelled")
-        return
-    chosen = {line.split("\t", 1)[1] for line in result.stdout.splitlines() if "\t" in line}
-    selected = [entry for entry in active if entry["path"] in chosen]
-    if not selected:
-        print("review: nothing selected")
-        return
-    finish(selected)
+        print("review: queue is empty")
+    for entry in active:
+        print(f"{entry['status']:<19} {entry['title']}  ({entry['path']})")
 
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
-    command = args.pop(0) if args else "list"
-    if command == "list":
-        active = entries()
-        if not active:
-            print("review: queue is empty")
-        for entry in active:
-            print(f"{entry['status']:<9} {entry['title']}  ({entry['path']})")
+    command = args.pop(0) if args else "open"
+    if command in {"open", "list"}:
+        count, _ = sync()
+        if command == "open":
+            subprocess.run(["/usr/bin/open", str(INDEX)], check=True)
+        else:
+            list_items()
         return 0
-    if command == "done":
-        if not args:
-            raise SystemExit("review: done needs a title or filename fragment")
-        finish([find(" ".join(args))])
+    if command == "sync":
+        count, _ = sync()
+        if count == 0:
+            print("review: no changes")
         return 0
-    if command == "clean":
-        clean()
-        return 0
-    if command == "status":
-        if len(args) < 2:
-            raise SystemExit("review: status needs STATUS and a title or filename fragment")
-        set_status(find(" ".join(args[1:])), args[0])
-        return 0
-    if command == "queue":
-        if not args:
-            raise SystemExit("review: queue needs a title or filename fragment")
-        set_status(find(" ".join(args)), "queued for deletion")
-        return 0
-    if command == "purge":
-        selected = queued_for_deletion()
-        if not selected:
-            print("review: nothing queued for deletion")
-            return 0
-        finish(selected)
-        return 0
-    if command == "open":
-        subprocess.run(["/usr/bin/open", str(INDEX)], check=True)
-        return 0
-    raise SystemExit(f"review: unknown command {command!r} (open, list, done, clean, status, queue, purge)")
+    raise SystemExit(f"review: unknown command {command!r} (open, list, sync)")
 
 
 if __name__ == "__main__":

@@ -10,21 +10,19 @@ window is already open, the job leaves the current desktop alone.
 opencode-desktop10 open
 opencode-desktop10 prompt "Look into this"
 opencode-desktop10 status
-opencode-desktop10 pause  # Resume with opencode-desktop10 resume.
-opencode-desktop10 compact
-opencode-desktop10 review   # Open the review INDEX.md (also alt-n via skhd)
-opencode-desktop10 review list
-opencode-desktop10 review done <title-or-fragment>
-opencode-desktop10 review clean   # fzf multi-select; moves items to archive/
-opencode-desktop10 review queue <title-or-fragment>
-opencode-desktop10 review purge
-opencode-desktop10 review status <status> <title-or-fragment>
+opencode-desktop10 pause   # Resume with opencode-desktop10 resume.
+opencode-desktop10 review  # Open the review INDEX.md (also alt-n via skhd)
 ```
 
-`review done` and `review clean` move the Markdown item into `archive/` and
-remove its row from `INDEX.md`. `review queue` sets the item's metadata status
-to `queued for deletion`; `review purge` archives every item with that status.
-`review status` sets any other status.
+`opencode-desktop10 review` syncs the queue first. A launchd watcher also
+watches the review folder, reads the `**Status:**` fields you edit, archives
+items marked `queued for deletion`, and reflects other status changes back into
+`INDEX.md`.
+
+Internal commands used by automation and hooks—`place-window`, `context`,
+`compact`, and `review sync`—remain available but are not part of the normal
+workflow.
+
 ## Context management
 
 The chat transcript is hot, lossy context. The durable handoff is a small set
@@ -41,14 +39,8 @@ curated, separate durable notes from the model window, checkpoint with exact
 identifiers before compaction, and start new sessions at natural boundaries.
 See [CONTEXT.md](CONTEXT.md) for the research and rules.
 
-```sh
-opencode-desktop10 context status   # sizes, line count, latest entry
-opencode-desktop10 context brief    # bounded reload block after compaction
-opencode-desktop10 context check    # fail if the handoff is unhealthy
-```
-
-Run `context check` before `compact`, and `context brief` after compaction or
-when starting a fresh session.
+The `context` helper still exists for automation: it reports sizes, can emit a
+bounded reload brief, and checks that the handoff is healthy.
 
 ## Working style
 

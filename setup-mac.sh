@@ -365,6 +365,17 @@ if [ -s "$DESKTOP10_STATE/session-id" ] && [ -s "$DESKTOP10_STATE/automation-id"
     fi
 fi
 
+# Watch the review folder and archive items whose status is queued for deletion.
+REVIEW_DIR="$HOME_DIR/Documents/OpenCode Review"
+if [ -d "$REVIEW_DIR" ]; then
+    REVIEW_JOB="com.ronak.opencode-review-sync"
+    REVIEW_PLIST="$HOME_DIR/Library/LaunchAgents/$REVIEW_JOB.plist"
+    link "$DESKTOP10/$REVIEW_JOB.plist" "$REVIEW_PLIST"
+    if ! launchctl print "gui/$UID/$REVIEW_JOB" >/dev/null 2>&1; then
+        launchctl bootstrap "gui/$UID" "$REVIEW_PLIST"
+    fi
+fi
+
 # ═══════════════════════════════════════════════════════
 #  6. MACOS DEFAULTS (optional rice tweaks)
 # ═══════════════════════════════════════════════════════
