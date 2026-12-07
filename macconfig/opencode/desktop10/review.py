@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -140,6 +141,22 @@ def sync():
     return len(selected), changed
 
 
+def open_index():
+    nvim = shutil.which("nvim") or "/opt/homebrew/bin/nvim"
+    script = f"""
+on run argv
+    set targetPath to item 1 of argv
+    tell application "Ghostty"
+        activate
+        set cfg to new surface configuration
+        set initial input of cfg to "{nvim} -- " & quoted form of targetPath & "; exit" & linefeed
+        new window with configuration cfg
+    end tell
+end run
+"""
+    subprocess.run(["osascript", "-e", script, "--", str(INDEX)], check=True)
+
+
 def list_items():
     active = entries()
     if not active:
@@ -154,7 +171,7 @@ def main(argv=None):
     if command in {"open", "list"}:
         count, _ = sync()
         if command == "open":
-            subprocess.run(["/usr/bin/open", str(INDEX)], check=True)
+            open_index()
         else:
             list_items()
         return 0

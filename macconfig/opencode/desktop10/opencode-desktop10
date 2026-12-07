@@ -35,7 +35,9 @@ case "${1:-}" in
     review)
         shift
         if [ "$#" -eq 0 ] || [ "$1" = "open" ]; then
-            exec /usr/bin/open "$HOME/Documents/OpenCode Review/INDEX.md"
+            PATH=/opt/homebrew/bin:/usr/bin:/bin
+            export PATH
+            exec /opt/homebrew/bin/python3 "$state/review.py" open
         fi
         PATH=/opt/homebrew/bin:/usr/bin:/bin
         export PATH

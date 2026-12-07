@@ -11,10 +11,11 @@ opencode-desktop10 open
 opencode-desktop10 prompt "Look into this"
 opencode-desktop10 status
 opencode-desktop10 pause   # Resume with opencode-desktop10 resume.
-opencode-desktop10 review  # Open the review INDEX.md (also alt-n via skhd)
+opencode-desktop10 review  # Open INDEX.md; window closes when nvim exits (alt-n)
 ```
 
-`opencode-desktop10 review` syncs the queue first. A launchd watcher also
+`opencode-desktop10 review` syncs the queue first, opens `INDEX.md` in a new
+Ghostty window, and closes that window when Neovim exits. A launchd watcher also
 watches the review folder and reads the `**Status:**` fields you edit:
 
 - `open` — active in the queue.
