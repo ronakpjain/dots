@@ -4,7 +4,11 @@
     { "action": "mac-messages_tool_send_message", "resource": "*", "effect": "deny" },
     { "action": "apple-calendar_create_event", "resource": "*", "effect": "deny" },
     { "action": "apple-calendar_update_event", "resource": "*", "effect": "deny" },
-    { "action": "apple-calendar_delete_event", "resource": "*", "effect": "deny" }
+    { "action": "apple-calendar_delete_event", "resource": "*", "effect": "deny" },
+    { "action": "apple-calendar_import_ics", "resource": "*", "effect": "deny" },
+    { "action": "apple-calendar_create_reminder", "resource": "*", "effect": "deny" },
+    { "action": "apple-calendar_update_reminder", "resource": "*", "effect": "deny" },
+    { "action": "apple-calendar_delete_reminder", "resource": "*", "effect": "deny" }
   ],
   "mcp": {
     "servers": {
@@ -41,8 +45,7 @@
       "apple-calendar": {
         "type": "local",
         "command": [
-          "/opt/homebrew/bin/node",
-          "/Users/ronak/coding/projects/apple-calendar-mcp/dist/index.js"
+          "/Users/ronak/coding/projects/apple-calendar-eventkit/apple-calendar-mcp"
         ],
         "cwd": "/Users/ronak"
       },

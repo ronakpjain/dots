@@ -61,10 +61,10 @@ Three local MCPs expose native macOS data without a browser:
 - `apple-mail` — `apple-mail-mcp`, read-only. Accounts, mailboxes, search,
   messages, threads, attachments, contacts, and stats. Sending/deleting/moving
   are disabled by `APPLE_MAIL_MCP_MODE=read_only`.
-- `apple-calendar` — `~/coding/projects/apple-calendar-mcp`, EventKit-backed.
-  Reading calendars/events/search/free time is allowed; create, update, and
-  delete are denied in `opencode.jsonc`. Requires Calendar privacy permission
-  for the app hosting the server (`calendar-bridge`).
+- `apple-calendar` — `~/coding/projects/apple-calendar-eventkit`, a native
+  EventKit binary. Reading calendars, events, search, free time, and reminders
+  is allowed; create/update/delete, ICS import, and reminder writes are denied
+  in `opencode.jsonc`.
 - `mac-messages` — `mac-messages-mcp` via `uvx`. Reads conversations, messages,
   contacts, and attachments from `chat.db`. Sending is denied in
   `opencode.jsonc`; reading requires Full Disk Access for the host app.
