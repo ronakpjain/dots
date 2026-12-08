@@ -58,7 +58,8 @@ security changes, login/2FA, or a decision only you can make.
 ## Review queue
 
 Non-blocking findings and drafts that need your attention go in
-`~/Documents/OpenCode Review/`. Start with `INDEX.md`; each item has a summary,
+`~/Documents/OpenCode Review/` (a symlink to the local `~/OpenCode Review/`, so
+iCloud cannot offload the files). Start with `INDEX.md`; each item has a summary,
 why it matters, the requested action, and sources. Research and explanatory
 answers—including direct chat questions—are filed here and announced with a
 notification that opens `INDEX.md`; chat keeps only a short pointer. The queue is
