@@ -26,8 +26,8 @@ watches the review folder and reads the `**Status:**` fields you edit:
 Other statuses are reflected back into `INDEX.md`.
 
 Internal commands used by automation and hooks—`place-window`, `context`,
-`compact`, and `review sync`—remain available but are not part of the normal
-workflow.
+`compact`, `doctor`, and `review sync`—remain available but are not part of the
+normal workflow.
 
 ## Context management
 

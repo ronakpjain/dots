@@ -43,6 +43,28 @@ case "${1:-}" in
         export PATH
         exec /opt/homebrew/bin/python3 "$state/review.py" "$@"
         ;;
+    doctor)
+        fail=0
+        echo "MCPs:"
+        mcp_out=$("$opencode" mcp list 2>&1) || true
+        printf '%s\n' "$mcp_out"
+        count=$(printf '%s\n' "$mcp_out" | grep -c '✓' || true)
+        [ "$count" -ge 6 ] || { echo "expected 6 connected MCPs, found $count" >&2; fail=1; }
+        echo "Context:"
+        /opt/homebrew/bin/python3 "$state/context.py" check || fail=1
+        echo "Review watcher:"
+        if launchctl print "gui/$(id -u)/com.ronak.opencode-review-sync" >/dev/null 2>&1; then
+            echo "loaded"
+        else
+            echo "not loaded" >&2
+            fail=1
+        fi
+        echo "Review files:"
+        for path in "$state/review.py" "$state/review-nvim.sh" "$state/run-and-close.sh" "$HOME/Documents/OpenCode Review/INDEX.md"; do
+            if [ -e "$path" ]; then echo "ok: $path"; else echo "missing: $path" >&2; fail=1; fi
+        done
+        exit "$fail"
+        ;;
     status|pause|resume)
         endpoint="/api/experimental/automation/$(cat "$state/automation-id")"
         if [ "$1" = status ]; then
