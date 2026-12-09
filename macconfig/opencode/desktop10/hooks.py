@@ -14,11 +14,16 @@ to the network and never executes commands from event data.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import html
 import json
 import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,7 +36,9 @@ STATE = Path(
 HOOKS = STATE / "hooks"
 TOPIC_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 MAX_BYTES = 64 * 1024
+MAX_FETCH_BYTES = 2 * 1024 * 1024
 OPENCODE = "/opt/homebrew/bin/opencode"
+WATCHES = HOOKS / "watches.json"
 
 
 def queue_dir(queue: str) -> Path:
@@ -57,36 +64,41 @@ def read_data(value: str | None) -> object:
         raise SystemExit(f"hook: --data is not valid JSON: {error}") from error
 
 
-def emit(args: argparse.Namespace) -> int:
-    if not TOPIC_RE.fullmatch(args.topic):
+def store_event(queue: str, topic: str, source: str, data: object) -> dict:
+    if not TOPIC_RE.fullmatch(topic):
         raise SystemExit(
             "hook: topic must match [a-z0-9][a-z0-9._-]{0,63} (lowercase)"
         )
-    data = read_data(args.data)
     event = {
         "id": f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{uuid.uuid4().hex[:8]}",
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "source": args.source,
-        "topic": args.topic,
+        "source": source,
+        "topic": topic,
         "data": data,
     }
     encoded = json.dumps(event, separators=(",", ":"), ensure_ascii=False)
     if len(encoded.encode()) > MAX_BYTES:
         raise SystemExit(f"hook: event exceeds {MAX_BYTES} bytes")
 
-    ensure_dirs(args.queue)
-    target = queue_dir(args.queue) / f"{event['id']}.json"
+    ensure_dirs(queue)
+    target = queue_dir(queue) / f"{event['id']}.json"
     temp = target.with_suffix(".tmp")
     temp.write_text(encoded + "\n")
     os.replace(temp, target)
-    print(encoded)
+    return event
+
+
+def emit(args: argparse.Namespace) -> int:
+    data = read_data(args.data)
+    event = store_event(args.queue, args.topic, args.source, data)
+    print(json.dumps(event, separators=(",", ":"), ensure_ascii=False))
 
     if args.queue == "inbox" and not args.no_prompt:
-        prompt_session(args.topic)
+        prompt_session(f"`{args.topic}`")
     return 0
 
 
-def prompt_session(topic: str) -> None:
+def prompt_session(summary: str) -> None:
     session = STATE / "session-id"
     if not session.is_file():
         print("hook: session-id missing; event stored without prompt", file=sys.stderr)
@@ -94,7 +106,7 @@ def prompt_session(topic: str) -> None:
     body = json.dumps(
         {
             "text": (
-                f"Hook event `{topic}` queued. Run "
+                f"Hook notification: {summary}. Run "
                 "`opencode-desktop10 hook drain` and handle pending events."
             ),
             "delivery": "queue",
@@ -168,6 +180,220 @@ def list_events(args: argparse.Namespace) -> int:
     return 0
 
 
+def parse_interval(value: str) -> int:
+    match = re.fullmatch(r"(\d+)([smhd]?)", value.strip())
+    if not match:
+        raise SystemExit("hook: interval must look like 30s, 15m, 2h, or 1d")
+    amount = int(match.group(1))
+    unit = match.group(2) or "s"
+    return amount * {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
+
+
+def load_watches() -> dict:
+    if not WATCHES.is_file():
+        return {}
+    try:
+        return json.loads(WATCHES.read_text())
+    except json.JSONDecodeError as error:
+        raise SystemExit(f"hook: watches.json is invalid: {error}") from error
+
+
+def save_watches(watches: dict) -> None:
+    WATCHES.parent.mkdir(parents=True, exist_ok=True)
+    temp = WATCHES.with_suffix(".tmp")
+    temp.write_text(json.dumps(watches, indent=2, sort_keys=True) + "\n")
+    os.replace(temp, WATCHES)
+
+
+def watch_add(args: argparse.Namespace) -> int:
+    if not TOPIC_RE.fullmatch(args.name):
+        raise SystemExit("hook: watch name must match [a-z0-9][a-z0-9._-]{0,63}")
+    parsed = urllib.parse.urlparse(args.url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise SystemExit("hook: watch URL must be an http(s) URL")
+    if args.selector:
+        try:
+            re.compile(args.selector)
+        except re.error as error:
+            raise SystemExit(f"hook: invalid selector: {error}") from error
+    headers = []
+    for raw in args.header or []:
+        if ":" not in raw:
+            raise SystemExit("hook: --header must be 'Name: value'")
+        name, value = raw.split(":", 1)
+        headers.append([name.strip(), value.strip()])
+
+    watches = load_watches()
+    watches[args.name] = {
+        "url": args.url,
+        "topic": args.topic,
+        "interval": parse_interval(args.interval),
+        "selector": args.selector,
+        "headers": headers,
+        "emit_first": args.emit_first,
+        "hash": None,
+        "etag": None,
+        "last_modified": None,
+        "last_checked": None,
+        "last_status": None,
+        "last_error": None,
+    }
+    save_watches(watches)
+    print(json.dumps(watches[args.name], indent=2))
+    if args.run:
+        run = argparse.Namespace(name=args.name, due=False, no_prompt=True, json=True)
+        return watch_run(run)
+    return 0
+
+
+def watch_list(args: argparse.Namespace) -> int:
+    print(json.dumps(load_watches(), indent=2, sort_keys=True))
+    return 0
+
+
+def watch_remove(args: argparse.Namespace) -> int:
+    watches = load_watches()
+    if args.name not in watches:
+        raise SystemExit(f"hook: no watch named {args.name}")
+    del watches[args.name]
+    save_watches(watches)
+    return 0
+
+
+def fetch(url: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            body = response.read(MAX_FETCH_BYTES + 1)
+            if len(body) > MAX_FETCH_BYTES:
+                raise RuntimeError(f"response exceeds {MAX_FETCH_BYTES} bytes")
+            return response.status, dict(response.headers), body
+    except urllib.error.HTTPError as error:
+        if error.code == 304:
+            return 304, dict(error.headers), b""
+        raise RuntimeError(f"HTTP {error.code}") from error
+
+
+def page_title(body: bytes, content_type: str) -> str | None:
+    text = body.decode("utf-8", errors="replace")
+    if "json" in content_type.lower():
+        try:
+            value = json.loads(text)
+            for key in ("title", "name", "tag_name"):
+                if isinstance(value, dict) and isinstance(value.get(key), str):
+                    return value[key][:200]
+        except json.JSONDecodeError:
+            pass
+    match = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+    if match:
+        return html.unescape(re.sub(r"\s+", " ", match.group(1))).strip()[:200]
+    return None
+
+
+def execute_watch(name: str, watches: dict) -> tuple[bool, str | None]:
+    watch = watches[name]
+    url = watch["url"]
+    headers = {"User-Agent": "opencode-desktop10-hook/1.0", "Accept-Encoding": "identity"}
+    for key, value in watch.get("headers", []):
+        headers[key] = value
+    if watch.get("etag"):
+        headers["If-None-Match"] = watch["etag"]
+    if watch.get("last_modified"):
+        headers["If-Modified-Since"] = watch["last_modified"]
+
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    watch["last_checked"] = now
+    try:
+        status, response_headers, body = fetch(url, headers)
+    except (RuntimeError, OSError, ValueError) as error:
+        watch["last_error"] = str(error)
+        save_watches(watches)
+        print(f"hook: {name}: {error}", file=sys.stderr)
+        return False, None
+
+    watch["last_error"] = None
+    watch["last_status"] = status
+    if status == 304:
+        save_watches(watches)
+        return False, None
+
+    watch["etag"] = response_headers.get("ETag") or response_headers.get("Etag")
+    watch["last_modified"] = response_headers.get("Last-Modified")
+    title = page_title(body, response_headers.get("Content-Type", ""))
+
+    matched = True
+    content = body
+    if watch.get("selector"):
+        text = body.decode("utf-8", errors="replace")
+        match = re.search(watch["selector"], text, re.M | re.S)
+        matched = match is not None
+        content = match.group(0).encode() if match else b""
+
+    digest = hashlib.sha256(content).hexdigest()
+    previous = watch.get("hash")
+    watch["hash"] = digest
+    watch["bytes"] = len(body)
+    watch["title"] = title
+    save_watches(watches)
+
+    changed = previous is not None and digest != previous
+    first = previous is None
+    if not changed and not (first and watch.get("emit_first")):
+        return False, None
+
+    event = store_event(
+        "inbox",
+        watch["topic"],
+        f"watch:{name}",
+        {
+            "name": name,
+            "url": url,
+            "status": status,
+            "hash": digest[:16],
+            "previous_hash": previous[:16] if previous else None,
+            "bytes": len(body),
+            "title": title,
+            "matched": matched,
+        },
+    )
+    return True, event["id"]
+
+
+def watch_run(args: argparse.Namespace) -> int:
+    watches = load_watches()
+    names = [args.name] if getattr(args, "name", None) else sorted(watches)
+    if getattr(args, "due", False):
+        now = datetime.now(timezone.utc)
+        due = []
+        for name in names:
+            last = watches[name].get("last_checked")
+            if not last:
+                due.append(name)
+                continue
+            elapsed = (now - datetime.fromisoformat(last.replace("Z", "+00:00"))).total_seconds()
+            if elapsed >= watches[name]["interval"]:
+                due.append(name)
+        names = due
+
+    summary = {"checked": 0, "changed": 0, "errors": 0, "events": []}
+    for name in names:
+        watch = watches.get(name)
+        if watch is None:
+            raise SystemExit(f"hook: no watch named {name}")
+        summary["checked"] += 1
+        changed, event_id = execute_watch(name, watches)
+        if changed:
+            summary["changed"] += 1
+            summary["events"].append(event_id)
+        if watches[name].get("last_error"):
+            summary["errors"] += 1
+
+    if summary["changed"] and not args.no_prompt:
+        prompt_session(f"{summary['changed']} watch change(s)")
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="opencode-desktop10 hook")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -190,7 +416,36 @@ def main() -> int:
     list_parser.add_argument("--limit", type=int, default=10)
     list_parser.set_defaults(func=list_events)
 
+    watch_parser = sub.add_parser("watch", help="poll a URL and emit on change")
+    watch_sub = watch_parser.add_subparsers(dest="watch_command", required=True)
+
+    add_parser = watch_sub.add_parser("add", help="register a URL to watch")
+    add_parser.add_argument("name")
+    add_parser.add_argument("url")
+    add_parser.add_argument("--topic", default="watch.changed")
+    add_parser.add_argument("--interval", default="15m")
+    add_parser.add_argument("--selector", help="regex; hash only the matching text")
+    add_parser.add_argument("--header", action="append", help="extra header 'Name: value'")
+    add_parser.add_argument("--emit-first", action="store_true", help="emit on the first poll")
+    add_parser.add_argument("--run", action="store_true", help="poll once now to baseline")
+    add_parser.set_defaults(func=watch_add)
+
+    watch_sub.add_parser("list", help="list watches").set_defaults(func=watch_list)
+
+    remove_parser = watch_sub.add_parser("remove", help="delete a watch")
+    remove_parser.add_argument("name")
+    remove_parser.set_defaults(func=watch_remove)
+
+    run_parser = watch_sub.add_parser("run", help="poll watches and emit changes")
+    run_parser.add_argument("name", nargs="?")
+    run_parser.add_argument("--due", action="store_true", help="only watches past their interval")
+    run_parser.add_argument("--no-prompt", action="store_true")
+    run_parser.set_defaults(func=watch_run)
+
     args = parser.parse_args()
+    if getattr(args, "func", None) is None:
+        parser.print_help()
+        return 2
     return args.func(args)
 
 

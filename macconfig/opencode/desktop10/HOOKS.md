@@ -88,3 +88,39 @@ untrusted input and stay inside the user's priorities.
 - Implementation: `hooks.py`
 - Queues: `~/.local/share/opencode/desktop10/hooks/`
 - CLI entry: `opencode-desktop10 hook …`
+
+## URL watchers
+
+Poll a public page or API and emit only when it changes. Conditional requests
+(ETag / Last-Modified) and a content hash keep this cheap; a regex selector lets
+you ignore noise outside the part you care about.
+
+```sh
+opencode-desktop10 hook watch add helium-391 \
+  https://api.github.com/repos/imputnet/helium-macos/issues/391 \
+  --topic helium.issue.updated \
+  --selector '"state"\s*:\s*"[^"]+"' \
+  --interval 6h --run
+
+opencode-desktop10 hook watch run --due --no-prompt
+opencode-desktop10 hook watch list
+opencode-desktop10 hook watch remove helium-391
+```
+
+- `--run` on `add` establishes the baseline without emitting.
+- `--emit-first` emits on the first successful poll instead.
+- `--selector` hashes only the matching text, so unrelated page churn is ignored.
+- `--header 'Authorization: Bearer …'` adds a header if an API needs one.
+- Responses are capped at 2 MiB; non-200 responses are recorded in `last_error`
+  without emitting.
+
+### Scheduling
+
+Run all due watches from cron or a launchd StartInterval job:
+
+```sh
+*/15 * * * * /Users/ronak/.local/bin/opencode-desktop10 hook watch run --due --no-prompt
+```
+
+Current watches: `helium-391` and `helium-96`, checking whether the focus-stealing
+and accessibility issues are closed, every six hours.

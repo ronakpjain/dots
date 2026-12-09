@@ -13,6 +13,9 @@ Usage: opencode-desktop10 open|status|pause|resume|review
        opencode-desktop10 hook emit TOPIC [--data JSON] [--queue inbox|outbox]
        opencode-desktop10 hook drain [--queue inbox|outbox] [--json]
        opencode-desktop10 hook list
+       opencode-desktop10 hook watch add NAME URL [--interval 6h] [--run]
+       opencode-desktop10 hook watch run [--due] [--no-prompt]
+       opencode-desktop10 hook watch list|remove NAME
 EOF
 }
 
