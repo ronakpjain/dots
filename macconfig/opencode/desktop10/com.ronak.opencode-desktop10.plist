@@ -15,6 +15,10 @@
     <string>Aqua</string>
     <key>RunAtLoad</key>
     <true/>
+    <!-- Retry a failed boot run every 5 minutes; the helper exits fast once
+         the anchor is healthy, so steady-state runs are cheap no-ops. -->
+    <key>StartInterval</key>
+    <integer>300</integer>
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>

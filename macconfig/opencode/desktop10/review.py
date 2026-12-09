@@ -10,6 +10,7 @@ run it before doing anything else.
 from __future__ import annotations
 
 import datetime as dt
+import fcntl
 import os
 import re
 import subprocess
@@ -181,6 +182,22 @@ def list_items():
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     command = args.pop(0) if args else "open"
+    # The WatchPaths job fires on this script's own writes, so concurrent
+    # runs overlap; serialize them instead of racing on INDEX.md.
+    lock_path = REVIEW / ".sync.lock"
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return _main_locked(command, args)
+    finally:
+        try:
+            lock_path.unlink()
+        except OSError:
+            pass
+
+
+def _main_locked(command, args):
     if command in {"open", "list"}:
         count, _ = sync()
         if command == "open":

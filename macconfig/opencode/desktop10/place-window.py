@@ -179,6 +179,17 @@ if __name__ == "__main__":
     try:
         at_login = sys.argv[1:] == ["--at-login"]
         if at_login:
+            # Fast path: a healthy anchor needs no waiting and no desktop switch.
+            try:
+                with STATE.with_suffix(".lock").open("w") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    anchor = find_anchor()
+                    if anchor is not None:
+                        tab = ensure_window()
+                        print(f"Verified Desktop 10 Helium anchor tab: {tab}")
+                        sys.exit(0)
+            except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+                pass  # Fall through to the full login wait below.
             wait_for_login_services()
         with STATE.with_suffix(".lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
