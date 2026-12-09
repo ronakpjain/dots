@@ -97,6 +97,14 @@ and include the action needed. Do not notify for routine scans or ordinary
 completions. See
 [NOTIFICATIONS.md](NOTIFICATIONS.md) for the comparison and permission caveats.
 
+## Hooks
+
+`opencode-desktop10 hook` is a local event bus with two queues: `inbox` for
+external systems to wake the agent, and `outbox` for the agent to publish
+results. Events are JSON files claimed by `drain`, so a crash cannot lose them.
+`inbox` emits also queue a session prompt; `--no-prompt` stores without waking.
+See [HOOKS.md](HOOKS.md) for the schema and integration examples.
+
 ## Memory updates
 
 Durable memory updates are part of normal work. The agent writes `STATE.md` and

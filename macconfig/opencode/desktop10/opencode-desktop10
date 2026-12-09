@@ -10,6 +10,9 @@ usage() {
     cat <<'EOF'
 Usage: opencode-desktop10 open|status|pause|resume|review
        opencode-desktop10 prompt "Task for the background session"
+       opencode-desktop10 hook emit TOPIC [--data JSON] [--queue inbox|outbox]
+       opencode-desktop10 hook drain [--queue inbox|outbox] [--json]
+       opencode-desktop10 hook list
 EOF
 }
 
@@ -42,6 +45,13 @@ case "${1:-}" in
         PATH=/opt/homebrew/bin:/usr/bin:/bin
         export PATH
         exec /opt/homebrew/bin/python3 "$state/review.py" "$@"
+        ;;
+    hook|hooks)
+        shift
+        [ "$#" -ge 1 ] || { usage >&2; exit 2; }
+        PATH=/opt/homebrew/bin:/usr/bin:/bin
+        export PATH
+        exec /opt/homebrew/bin/python3 "$state/hooks.py" "$@"
         ;;
     doctor)
         fail=0
