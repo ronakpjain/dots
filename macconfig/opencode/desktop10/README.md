@@ -112,6 +112,14 @@ Durable memory updates are part of normal work. The agent writes `STATE.md` and
 action appears, and verifies the write instead of claiming it. See the memory
 policy in [CONTEXT.md](CONTEXT.md).
 
+## Tool catalog (OpenCode 2.5.1)
+
+Call native `shell`, `read`, `edit`, `write`, and MCP tools directly. Inside
+Code Mode `execute`, only `tools.browse.*` and `tools.<mcp>.*` exist — there is
+no `tools.shell`, `tools.read`, `tools.edit`, `tools.write`, or `tools.browser`.
+Probing those namespaces produces false “no tools” loops; use the native tools
+instead.
+
 ## Runtime
 
 This setup expects ten macOS desktops, yabai, and a paired Helium Browse MCP
