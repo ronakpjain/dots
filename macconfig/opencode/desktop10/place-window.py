@@ -122,21 +122,30 @@ def wait_for_login_services():
     if subprocess.run(("/usr/bin/pgrep", "-x", "Helium"), capture_output=True).returncode == 1:
         subprocess.run(("/usr/bin/open", "-g", "-a", "Helium"), check=True, timeout=15)
     deadline = time.monotonic() + 75
+    browser_ready = False
+    space_ready = False
     while time.monotonic() < deadline:
         try:
             status = json.loads(subprocess.check_output(
                 (BROWSE, "status", "--json"), text=True, timeout=5
             ))
             spaces = json.loads(yabai("query", "--spaces"))
-            if (
-                any(browser["id"] == BROWSER for browser in status.get("extension", {}).get("browsers", []))
-                and any(space["index"] == TARGET_DESKTOP for space in spaces)
-            ):
+            browser_ready = any(
+                browser["id"] == BROWSER
+                for browser in status.get("extension", {}).get("browsers", [])
+            )
+            space_ready = any(space["index"] == TARGET_DESKTOP for space in spaces)
+            if browser_ready and space_ready:
                 return
         except (subprocess.SubprocessError, ValueError):
             pass  # The desktop service and extension start independently at login.
         time.sleep(1)
-    raise RuntimeError("Helium Browse MCP or Desktop 10 was not ready after login.")
+    missing = []
+    if not browser_ready:
+        missing.append(f"Helium Browse MCP ({BROWSER}) not connected")
+    if not space_ready:
+        missing.append(f"Desktop {TARGET_DESKTOP} space not present")
+    raise RuntimeError("Not ready after login: " + "; ".join(missing))
 
 
 def wait_for_desktop(index):
