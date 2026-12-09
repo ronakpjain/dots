@@ -116,7 +116,14 @@ opencode-desktop10 hook watch remove helium-391
 
 ### Scheduling
 
-Run all due watches from cron or a launchd StartInterval job:
+An OpenCode automation runs the due checks every 15 minutes:
+
+- Name: **Desktop 10 · URL watchers**
+- Action: `opencode-desktop10 hook watch run --due --no-prompt`
+- ID: `aut_25c6a2fc9001nhG0xWKnrD84NI`
+
+The agent's five-minute scan only drains the inbox; it does not run watchers, so
+the two jobs never race on `watches.json`. Cron is a fallback:
 
 ```sh
 */15 * * * * /Users/ronak/.local/bin/opencode-desktop10 hook watch run --due --no-prompt
