@@ -139,7 +139,7 @@ incoming messages since the last check (cursor in
 `work/message-watch-state.json`) and emits `message.received` events with
 sender, service, time, and a text snippet. First run baselines to the current
 max rowid without emitting history. Primary path: 5-minute polling via the **Desktop 10 · Message hook** automation
-(`aut_2619e0f98001ReaB6DHeKrij6b`, `hook messages`). An optional
+(`aut_2621e85c4001een95oKUn6Ivxu`, `hook messages`). An optional
 `hook messages-watch` streams near-real-time via `imsg watch --json`
 (no longer installed by setup-mac.sh). Outgoing
 texts are off (revoked 2026-12-10); see the notification policy.
@@ -155,4 +155,4 @@ skipped so the same message doesn't arrive twice; `--all-mailboxes` disables
 that filter. First run baselines. Email is high-volume, so this does **not**
 wake the session unless `--prompt` is passed; scans drain the events.
 OpenCode automation **Desktop 10 · Mail hook**
-(`aut_2619e0f98001ReaB6DHeKrij6b`) runs `hook messages && hook mail` every 5 minutes.
+(`aut_2621e85c4001een95oKUn6Ivxu`) runs `hook messages && hook mail` every 5 minutes.
