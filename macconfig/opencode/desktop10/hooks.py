@@ -21,6 +21,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import time
 import sys
 import urllib.error
 import urllib.parse
@@ -456,6 +457,59 @@ def watch_messages(args: argparse.Namespace) -> int:
     return 0
 
 
+def watch_messages_stream(args: argparse.Namespace) -> int:
+    last_rowid = 0
+    if MESSAGE_STATE.is_file():
+        try:
+            last_rowid = int(json.loads(MESSAGE_STATE.read_text()).get("last_rowid", 0))
+        except (OSError, json.JSONDecodeError, ValueError):
+            last_rowid = 0
+    self_handles = {"+16178401096", "16178401096", "ronak@ronakpjain.com",
+                    "rpjain06@icloud.com", "rpjain06@gmail.com"}
+    cmd = ["/opt/homebrew/bin/imsg", "watch", "--json"]
+    if last_rowid:
+        cmd += ["--since-rowid", str(last_rowid)]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, bufsize=1)
+    last_prompt = 0.0
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict) or not isinstance(event.get("id"), int):
+            continue
+        is_new = "type" not in event
+        if is_new and event["id"] > last_rowid:
+            last_rowid = event["id"]
+            MESSAGE_STATE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = MESSAGE_STATE.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"last_rowid": last_rowid}))
+            os.replace(tmp, MESSAGE_STATE)
+        if event.get("is_from_me"):
+            continue
+        text = event.get("text") or ""
+        if event.get("sender") in self_handles and "Desktop 10 agent" in text:
+            continue
+        topic = "message.received" if is_new else f"message.{event['type']}"
+        store_event("inbox", topic, "imsg", {
+            "rowid": event["id"],
+            "chat_id": event.get("chat_id"),
+            "sender": event.get("sender"),
+            "sender_name": event.get("sender_name"),
+            "time": event.get("created_at"),
+            "text": text[:500],
+        })
+        now = time.monotonic()
+        if not args.no_prompt and now - last_prompt > 60:
+            prompt_session("new message(s)")
+            last_prompt = now
+    return proc.wait()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="opencode-desktop10 hook")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -507,6 +561,10 @@ def main() -> int:
     messages_parser = sub.add_parser("messages", help="emit events for new Messages since last check")
     messages_parser.add_argument("--no-prompt", action="store_true")
     messages_parser.set_defaults(func=watch_messages)
+
+    stream_parser = sub.add_parser("messages-watch", help="stream new messages via imsg watch (long-running)")
+    stream_parser.add_argument("--no-prompt", action="store_true")
+    stream_parser.set_defaults(func=watch_messages_stream)
 
     args = parser.parse_args()
     if getattr(args, "func", None) is None:

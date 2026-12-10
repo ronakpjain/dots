@@ -379,6 +379,14 @@ if [ -d "$REVIEW_DIR" ]; then
     fi
 fi
 
+# Stream incoming messages into the hook inbox via imsg watch.
+MESSAGE_JOB="com.ronak.opencode-message-watch"
+MESSAGE_PLIST="$HOME_DIR/Library/LaunchAgents/$MESSAGE_JOB.plist"
+link "$DESKTOP10/$MESSAGE_JOB.plist" "$MESSAGE_PLIST"
+if ! launchctl print "gui/$UID/$MESSAGE_JOB" >/dev/null 2>&1; then
+    launchctl bootstrap "gui/$UID" "$MESSAGE_PLIST"
+fi
+
 # ═══════════════════════════════════════════════════════
 #  6. MACOS DEFAULTS (optional rice tweaks)
 # ═══════════════════════════════════════════════════════
