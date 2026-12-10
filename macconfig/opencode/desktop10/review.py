@@ -20,7 +20,7 @@ from pathlib import Path
 REVIEW = Path(
     os.environ.get(
         "OPENCODE_REVIEW_DIR",
-        Path.home() / "OpenCode Review",
+        Path.home() / ".local/share/opencode/desktop10/review",
     )
 )
 INDEX = REVIEW / "INDEX.md"

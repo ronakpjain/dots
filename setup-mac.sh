@@ -369,7 +369,7 @@ if [ -s "$DESKTOP10_STATE/session-id" ] && [ -s "$DESKTOP10_STATE/automation-id"
 fi
 
 # Watch the review folder and archive items whose status is queued for deletion.
-REVIEW_DIR="$HOME_DIR/Documents/OpenCode Review"
+REVIEW_DIR="$HOME_DIR/Documents/opencode-review"
 if [ -d "$REVIEW_DIR" ]; then
     REVIEW_JOB="com.ronak.opencode-review-sync"
     REVIEW_PLIST="$HOME_DIR/Library/LaunchAgents/$REVIEW_JOB.plist"

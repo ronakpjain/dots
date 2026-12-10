@@ -116,8 +116,8 @@ anything safe that does not depend on the answer.
 ## Review queue
 
 Findings, drafts, and proposals that need a human look but do not block the
-agent go in `~/Documents/OpenCode Review/` (a symlink to the local
-`~/OpenCode Review/`, so iCloud cannot offload the files):
+agent go in `~/Documents/opencode-review/` (a symlink to the local
+`~/.local/share/opencode/desktop10/review/`, so iCloud cannot offload them):
 
 - Create `items/YYYY-MM-DD-short-slug.md` with what it is, why it may matter,
   the requested action, and source links.

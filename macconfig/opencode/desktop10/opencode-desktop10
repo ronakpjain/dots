@@ -73,7 +73,7 @@ case "${1:-}" in
             fail=1
         fi
         echo "Review files:"
-        for path in "$state/review.py" "$state/review-nvim.sh" "$state/run-and-close.sh" "$HOME/Documents/OpenCode Review/INDEX.md"; do
+        for path in "$state/review.py" "$state/review-nvim.sh" "$state/run-and-close.sh" "$HOME/Documents/opencode-review/INDEX.md"; do
             if [ -e "$path" ]; then echo "ok: $path"; else echo "missing: $path" >&2; fail=1; fi
         done
         exit "$fail"

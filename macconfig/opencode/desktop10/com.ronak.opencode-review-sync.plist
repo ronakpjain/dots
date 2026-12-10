@@ -12,7 +12,7 @@
     </array>
     <key>WatchPaths</key>
     <array>
-        <string>/Users/ronak/OpenCode Review</string>
+        <string>/Users/ronak/.local/share/opencode/desktop10/review</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
