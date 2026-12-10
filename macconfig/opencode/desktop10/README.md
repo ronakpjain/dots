@@ -94,7 +94,9 @@ approval buttons or a reply field with a hard timeout. Tools: `notify`, `ask`,
 is genuinely required—login, 2FA, permission, an irreversible/destructive step,
 publishing, account/payment/security changes, or a decision only you can make—
 and include the action needed. Do not notify for routine scans or ordinary
-completions. See
+completions. For those same cases, also text Ronak at +16178401096 via the
+mac-messages MCP (approved 2026-12-10); incoming messages arrive as
+`message.received` hook events via `hook messages`. See
 [NOTIFICATIONS.md](NOTIFICATIONS.md) for the comparison and permission caveats.
 
 ## Hooks
