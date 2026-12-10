@@ -124,7 +124,7 @@ agent go in `~/Documents/opencode-review/` (a symlink to the local
 - Add a row to `INDEX.md`.
 - For research or explanatory answers—including direct chat questions—write
   the item and send a `notify` banner whose `open_url` opens
-  `file:///Users/ronak/Documents/OpenCode%20Review/INDEX.md`. Keep the chat
+  `file:///Users/ronak/Documents/opencode-review/INDEX.md`. Keep the chat
   reply to a one-line pointer. The user may not keep OpenCode open, so the
   notification and the file are the deliverable.
 - For optional queue items, notify only when they genuinely need attention.
