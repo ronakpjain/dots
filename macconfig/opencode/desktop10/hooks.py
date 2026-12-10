@@ -19,13 +19,14 @@ import html
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 STATE = Path(
@@ -39,6 +40,9 @@ MAX_BYTES = 64 * 1024
 MAX_FETCH_BYTES = 2 * 1024 * 1024
 OPENCODE = "/opt/homebrew/bin/opencode"
 WATCHES = HOOKS / "watches.json"
+MESSAGE_DB = Path.home() / "Library/Messages/chat.db"
+MESSAGE_STATE = STATE / "work" / "message-watch-state.json"
+APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=timezone.utc)
 
 
 def queue_dir(queue: str) -> Path:
@@ -394,6 +398,60 @@ def watch_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def watch_messages(args: argparse.Namespace) -> int:
+    if not MESSAGE_DB.is_file():
+        print(f"hook: Messages database not found at {MESSAGE_DB}", file=sys.stderr)
+        return 1
+    last_rowid = None
+    if MESSAGE_STATE.is_file():
+        try:
+            last_rowid = int(json.loads(MESSAGE_STATE.read_text()).get("last_rowid", 0))
+        except (OSError, json.JSONDecodeError, ValueError):
+            last_rowid = None
+    con = sqlite3.connect(f"file:{MESSAGE_DB}?mode=ro", uri=True)
+    try:
+        max_rowid = con.execute("SELECT COALESCE(MAX(rowid), 0) FROM message").fetchone()[0]
+        if last_rowid is None:
+            MESSAGE_STATE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = MESSAGE_STATE.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"last_rowid": max_rowid}))
+            os.replace(tmp, MESSAGE_STATE)
+            print(json.dumps({"baselined": max_rowid, "new": 0}))
+            return 0
+        rows = con.execute(
+            "SELECT m.rowid, m.is_from_me, m.date, m.text, h.id, h.service"
+            " FROM message m LEFT JOIN handle h ON h.rowid = m.handle_id"
+            " WHERE m.rowid > ? AND m.associated_message_type = 0"
+            " AND m.text IS NOT NULL AND m.text <> ''"
+            " ORDER BY m.rowid ASC LIMIT 100",
+            (last_rowid,),
+        ).fetchall()
+    finally:
+        con.close()
+    emitted = 0
+    for rowid, is_from_me, date_ns, text, sender, service in rows:
+        if is_from_me:
+            continue
+        when = APPLE_EPOCH + timedelta(seconds=date_ns / 1e9) if date_ns else None
+        store_event("inbox", "message.received", "messages", {
+            "rowid": rowid,
+            "sender": sender,
+            "service": service,
+            "time": when.isoformat(timespec="seconds").replace("+00:00", "Z") if when else None,
+            "text": text[:500],
+        })
+        emitted += 1
+    new_last = max_rowid
+    MESSAGE_STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MESSAGE_STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"last_rowid": new_last}))
+    os.replace(tmp, MESSAGE_STATE)
+    if emitted and not args.no_prompt:
+        prompt_session(f"{emitted} new message(s)")
+    print(json.dumps({"checked_from": last_rowid, "new": emitted, "last_rowid": new_last}))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="opencode-desktop10 hook")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -441,6 +499,10 @@ def main() -> int:
     run_parser.add_argument("--due", action="store_true", help="only watches past their interval")
     run_parser.add_argument("--no-prompt", action="store_true")
     run_parser.set_defaults(func=watch_run)
+
+    messages_parser = sub.add_parser("messages", help="emit events for new Messages since last check")
+    messages_parser.add_argument("--no-prompt", action="store_true")
+    messages_parser.set_defaults(func=watch_messages)
 
     args = parser.parse_args()
     if getattr(args, "func", None) is None:

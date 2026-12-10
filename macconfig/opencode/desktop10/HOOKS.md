@@ -131,3 +131,16 @@ the two jobs never race on `watches.json`. Cron is a fallback:
 
 Current watches: `helium-391` and `helium-96`, checking whether the focus-stealing
 and accessibility issues are closed, every six hours.
+
+## Incoming messages
+
+`opencode-desktop10 hook messages` polls `~/Library/Messages/chat.db` for new
+incoming messages since the last check (cursor in
+`work/message-watch-state.json`) and emits `message.received` events with
+sender, service, time, and a text snippet. First run baselines to the current
+max rowid without emitting history. An OpenCode automation
+(**Desktop 10 · Message hook**, `aut_261889b280015hJMJnj8TxlkxN`) runs it every
+5 minutes and prompts the session when something arrives. Replies in the
+self-text thread (to +16178401096) arrive the same way. Outgoing texts use the
+mac-messages MCP `tool_send_message` — only for genuinely-required-attention
+cases, per the notification policy.
