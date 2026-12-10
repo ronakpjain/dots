@@ -43,6 +43,7 @@ OPENCODE = "/opt/homebrew/bin/opencode"
 WATCHES = HOOKS / "watches.json"
 MESSAGE_DB = Path.home() / "Library/Messages/chat.db"
 MESSAGE_STATE = STATE / "work" / "message-watch-state.json"
+MAIL_STATE = STATE / "work" / "mail-watch-state.json"
 APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=timezone.utc)
 
 
@@ -510,6 +511,78 @@ def watch_messages_stream(args: argparse.Namespace) -> int:
     return proc.wait()
 
 
+def _mail_db() -> Path | None:
+    roots = sorted((Path.home() / "Library/Mail").glob("V*/MailData/Envelope Index"))
+    return roots[-1] if roots else None
+
+
+def watch_mail(args: argparse.Namespace) -> int:
+    db = _mail_db()
+    if db is None:
+        print("hook: Mail Envelope Index not found", file=sys.stderr)
+        return 1
+    last_rowid = None
+    if MAIL_STATE.is_file():
+        try:
+            last_rowid = int(json.loads(MAIL_STATE.read_text()).get("last_rowid", 0))
+        except (OSError, json.JSONDecodeError, ValueError):
+            last_rowid = None
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        max_rowid = con.execute("SELECT COALESCE(MAX(ROWID), 0) FROM messages").fetchone()[0]
+        if last_rowid is None:
+            MAIL_STATE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = MAIL_STATE.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"last_rowid": max_rowid}))
+            os.replace(tmp, MAIL_STATE)
+            print(json.dumps({"baselined": max_rowid, "new": 0}))
+            return 0
+        rows = con.execute(
+            "SELECT m.ROWID, m.date_received, s.subject, a.address, mb.url, m.read, m.deleted"
+            " FROM messages m"
+            " LEFT JOIN addresses a ON a.ROWID = m.sender"
+            " LEFT JOIN subjects s ON s.ROWID = m.subject"
+            " LEFT JOIN mailboxes mb ON mb.ROWID = m.mailbox"
+            " WHERE m.ROWID > ? AND m.deleted = 0"
+            " ORDER BY m.ROWID ASC LIMIT 200",
+            (last_rowid,),
+        ).fetchall()
+    finally:
+        con.close()
+
+    def inboxish(url: str | None) -> bool:
+        if not url:
+            return False
+        if args.all_mailboxes:
+            return True
+        lowered = url.lower()
+        if any(bad in lowered for bad in ("/junk", "/spam", "/trash", "/deleted", "/sent", "/drafts", "/sendlater", "all%20mail", "/important")):
+            return False
+        return lowered.endswith("/inbox")
+
+    emitted = 0
+    for rowid, received, subject, sender, mailbox, read, deleted in rows:
+        if not inboxish(mailbox):
+            continue
+        store_event("inbox", "mail.received", "mail", {
+            "rowid": rowid,
+            "time": datetime.fromtimestamp(received, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z") if received else None,
+            "subject": subject,
+            "sender": sender,
+            "mailbox": mailbox,
+            "unread": not bool(read),
+        })
+        emitted += 1
+    MAIL_STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MAIL_STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"last_rowid": max_rowid}))
+    os.replace(tmp, MAIL_STATE)
+    if args.prompt and emitted:
+        prompt_session(f"{emitted} new email(s)")
+    print(json.dumps({"checked_from": last_rowid, "new": emitted, "last_rowid": max_rowid}))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="opencode-desktop10 hook")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -565,6 +638,11 @@ def main() -> int:
     stream_parser = sub.add_parser("messages-watch", help="stream new messages via imsg watch (long-running)")
     stream_parser.add_argument("--no-prompt", action="store_true")
     stream_parser.set_defaults(func=watch_messages_stream)
+
+    mail_parser = sub.add_parser("mail", help="emit events for new inbox mail since last check")
+    mail_parser.add_argument("--all-mailboxes", action="store_true")
+    mail_parser.add_argument("--prompt", action="store_true", help="wake the session (off by default: email volume)")
+    mail_parser.set_defaults(func=watch_mail)
 
     args = parser.parse_args()
     if getattr(args, "func", None) is None:

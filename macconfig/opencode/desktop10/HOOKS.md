@@ -147,3 +147,16 @@ rowid cursor, filters echoes of agent-sent texts, and prompts the session
 (throttled 60s). The 5-minute poll automation
 (`aut_261889b280015hJMJnj8TxlkxN`) is paused as a manual fallback. Outgoing
 texts are off (revoked 2026-12-10); see the notification policy.
+
+## Incoming email
+
+`opencode-desktop10 hook mail` reads Mail's Envelope Index directly
+(`~/Library/Mail/V*/MailData/Envelope Index`, read-only) and emits
+`mail.received` events for new **INBOX** messages since the last check
+(cursor in `work/mail-watch-state.json`): rowid, received time, subject,
+sender, mailbox URL, unread flag. Junk/Spam/Trash/Sent/Drafts/All Mail are
+skipped so the same message doesn't arrive twice; `--all-mailboxes` disables
+that filter. First run baselines. Email is high-volume, so this does **not**
+wake the session unless `--prompt` is passed; scans drain the events.
+OpenCode automation **Desktop 10 · Mail hook**
+(`aut_261998443001VAweg9Pnlocyzk`) runs it every 5 minutes.
