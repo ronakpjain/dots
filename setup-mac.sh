@@ -284,6 +284,7 @@ link "$DESKTOP10/opencode-desktop10" "$HOME_DIR/.local/bin/opencode-desktop10"
 link "$DESKTOP10/place-window.py"   "$DESKTOP10_STATE/place-window.py"
 link "$DESKTOP10/context.py"       "$DESKTOP10_STATE/context.py"
 link "$DESKTOP10/review.py"       "$DESKTOP10_STATE/review.py"
+link "$DESKTOP10/hooks.py"        "$DESKTOP10_STATE/hooks.py"
 link "$DESKTOP10/review-nvim.sh"  "$DESKTOP10_STATE/review-nvim.sh"
 link "$DESKTOP10/run-and-close.sh" "$DESKTOP10_STATE/run-and-close.sh"
 
