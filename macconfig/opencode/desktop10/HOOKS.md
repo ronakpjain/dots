@@ -138,14 +138,10 @@ and accessibility issues are closed, every six hours.
 incoming messages since the last check (cursor in
 `work/message-watch-state.json`) and emits `message.received` events with
 sender, service, time, and a text snippet. First run baselines to the current
-max rowid without emitting history. The primary path is a launchd daemon
-(`com.ronak.opencode-message-watch`, KeepAlive) running
-`hook messages-watch`, which spawns `imsg watch --json` (brew
-`steipete/tap/imsg`, basic mode — no SIP/private-API injection), emits
-`message.received`/`message.edited`/`message.unsent` events, advances the same
-rowid cursor, filters echoes of agent-sent texts, and prompts the session
-(throttled 60s). The 5-minute poll automation
-(`aut_261889b280015hJMJnj8TxlkxN`) is paused as a manual fallback. Outgoing
+max rowid without emitting history. Primary path: 5-minute polling via the **Desktop 10 · Message hook** automation
+(`aut_261889b280015hJMJnj8TxlkxN`, `hook messages`). An optional
+`hook messages-watch` streams near-real-time via `imsg watch --json`
+(no longer installed by setup-mac.sh). Outgoing
 texts are off (revoked 2026-12-10); see the notification policy.
 
 ## Incoming email
