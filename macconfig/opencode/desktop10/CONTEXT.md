@@ -143,9 +143,9 @@ Notify only when the user's action is genuinely required and the task cannot
 safely continue without it. That means login/2FA, a macOS permission dialog,
 an irreversible or destructive action, publishing or messaging someone, an
 account/payment/security change, missing credentials, or a decision only the
-user can make. Put the required action in the message. For those cases also
-text the user at +16178401096 via mac-messages; incoming texts arrive as
-`message.received` hook events (`opencode-desktop10 hook messages`).
+user can make. Put the required action in the message. Incoming texts arrive
+as `message.received` hook events (`opencode-desktop10 hook messages`); do
+not text the user (revoked 2026-12-10).
 
 Do not notify for routine scans, ordinary completions, or work the agent can
 safely handle itself. Use `ask` only for a bounded decision or reply, never with
