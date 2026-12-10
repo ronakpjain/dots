@@ -429,9 +429,13 @@ def watch_messages(args: argparse.Namespace) -> int:
     finally:
         con.close()
     emitted = 0
+    self_handles = {"+16178401096", "16178401096", "ronak@ronakpjain.com",
+                    "rpjain06@icloud.com", "rpjain06@gmail.com"}
     for rowid, is_from_me, date_ns, text, sender, service in rows:
         if is_from_me:
             continue
+        if sender in self_handles and "Desktop 10 agent" in text:
+            continue  # echo of a text the agent itself sent to Ronak's number
         when = APPLE_EPOCH + timedelta(seconds=date_ns / 1e9) if date_ns else None
         store_event("inbox", "message.received", "messages", {
             "rowid": rowid,
