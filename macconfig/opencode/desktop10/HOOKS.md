@@ -152,7 +152,12 @@ texts are off (revoked 2026-12-10); see the notification policy.
 (cursor in `work/mail-watch-state.json`): rowid, received time, subject,
 sender, mailbox URL, unread flag. Junk/Spam/Trash/Sent/Drafts/All Mail are
 skipped so the same message doesn't arrive twice; `--all-mailboxes` disables
-that filter. First run baselines. Email is high-volume, so this does **not**
+that filter. Note the consequence: a message that a server-side rule filters
+*out* of INBOX (into a label only, or into Important without an INBOX copy) will
+never raise a hook. Apple Mail here has two INBOX folders (iCloud and Gmail), and
+the Tesla thread lands in the iCloud INBOX, so it is covered — but anything
+auto-filed by a rule is invisible to the poll and would need a manual search.
+First run baselines. Email is high-volume, so this does **not**
 wake the session unless `--prompt` is passed; scans drain the events.
 OpenCode automation **Desktop 10 · Mail hook**
 (`aut_26626320d001YBV8AN4q7uGfzP`) runs `hook messages && hook mail` every 5 minutes.
