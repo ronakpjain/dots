@@ -160,4 +160,6 @@ auto-filed by a rule is invisible to the poll and would need a manual search.
 First run baselines. Email is high-volume, so this does **not**
 wake the session unless `--prompt` is passed; scans drain the events.
 OpenCode automation **Desktop 10 · Mail hook**
-(`aut_26626320d001YBV8AN4q7uGfzP`) runs `hook messages && hook mail` every 5 minutes.
+(`aut_26a0358ac0014JZEfC7RpynsZH`) runs `hook messages && hook mail` every 5 minutes, but only queues the scan
+prompt every **15 minutes** — or sooner if the inbox has an unread event — so a
+quiet night doesn't produce a wall of no-op scans.
