@@ -94,6 +94,13 @@ def archive(entry):
     return target
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Write via a temp file so the WatchPaths sync job never reads a partial file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
 def sync():
     if not INDEX.exists():
         raise SystemExit(f"review: missing {INDEX}")
@@ -151,7 +158,7 @@ def sync():
         changed = True
 
     if changed:
-        INDEX.write_text("\n".join(lines) + "\n")
+        _write_atomic(INDEX, "\n".join(lines) + "\n")
     return len(selected) + len(orphans), changed
 
 
