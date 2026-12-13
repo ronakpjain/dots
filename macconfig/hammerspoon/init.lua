@@ -1,3 +1,6 @@
+-- Ghostty font size follows the external keyboard.
+require("ghostty-font")
+
 -- Simulate left click on Option+Space
 local optionSpace = hs.hotkey.new({ "alt" }, "space", function()
 	local pos = hs.mouse.getAbsolutePosition()
