@@ -81,7 +81,8 @@ def describe(record: dict) -> str:
     ref = record.get("referrer") or ""
     internal = {"", "ronakpjain.com", "www.ronakpjain.com"}
     via = f" via {ref}" if ref not in internal else ""
-    return f"{where(record)}{on}{via} — {minutes(record)}m, {record.get('requests', '?')} req: {shown or '-'}"
+    again = " (returning)" if record.get("returning") else ""
+    return f"{where(record)}{on}{via}{again} — {minutes(record)}m, {record.get('requests', '?')} req: {shown or '-'}"
 
 
 def notify(title: str, message: str, sound: str = "none") -> None:
@@ -157,6 +158,11 @@ def main() -> int:
         print(json.dumps({"new": fresh, "engaged_new": engaged_fresh}, indent=2))
     else:
         print(f"{len(records)} human visits archived, {len(fresh)} new")
+
+    seen_ips = {entry.split("|")[0] for entry in seen}
+    for record in fresh:
+        if record.get("ip") in seen_ips:
+            record["returning"] = True
 
     if not args.json:
         if engaged_fresh:
