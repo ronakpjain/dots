@@ -76,7 +76,9 @@ def where(record: dict) -> str:
 def describe(record: dict) -> str:
     pages = record.get("pages") or []
     shown = ", ".join(pages[:4]) + ("…" if len(pages) > 4 else "")
-    return f"{where(record)} — {minutes(record)}m, {record.get('requests', '?')} req: {shown or '-'}"
+    host = record.get("host") or ""
+    on = f" on {host}" if host and host not in ("ronakpjain.com", "www.ronakpjain.com") else ""
+    return f"{where(record)}{on} — {minutes(record)}m, {record.get('requests', '?')} req: {shown or '-'}"
 
 
 def notify(title: str, message: str, sound: str = "none") -> None:
