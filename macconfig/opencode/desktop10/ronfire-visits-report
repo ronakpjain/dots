@@ -78,7 +78,10 @@ def describe(record: dict) -> str:
     shown = ", ".join(pages[:4]) + ("…" if len(pages) > 4 else "")
     host = record.get("host") or ""
     on = f" on {host}" if host and host not in ("ronakpjain.com", "www.ronakpjain.com") else ""
-    return f"{where(record)}{on} — {minutes(record)}m, {record.get('requests', '?')} req: {shown or '-'}"
+    ref = record.get("referrer") or ""
+    internal = {"", "ronakpjain.com", "www.ronakpjain.com"}
+    via = f" via {ref}" if ref not in internal else ""
+    return f"{where(record)}{on}{via} — {minutes(record)}m, {record.get('requests', '?')} req: {shown or '-'}"
 
 
 def notify(title: str, message: str, sound: str = "none") -> None:
