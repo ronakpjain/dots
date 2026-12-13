@@ -92,6 +92,8 @@ def main() -> int:
     parser.add_argument("--days", type=float, default=2, help="look-back for the archiver (default 2)")
     parser.add_argument("--always", action="store_true", help="notify even when nothing is new")
     parser.add_argument("--json", action="store_true", help="print the digest, no notification")
+    parser.add_argument("--summary", action="store_true",
+                        help="daily summary: every human visit in the last 24h, no state change")
     args = parser.parse_args()
 
     try:
@@ -115,6 +117,30 @@ def main() -> int:
 
     seen = load_state()
     fresh = [r for r in records if f"{r.get('ip')}|{r.get('start')}" not in seen]
+
+    if args.summary:
+        cutoff = datetime.now(timezone.utc).timestamp() - 24 * 3600
+        recent = []
+        for record in records:
+            try:
+                when = datetime.fromisoformat(record["end"]).timestamp()
+            except (KeyError, ValueError):
+                continue
+            if when >= cutoff:
+                recent.append(record)
+        hot = [r for r in recent if engaged(r)]
+        print(f"last 24h: {len(recent)} visits, {len(hot)} engaged")
+        parts = [describe(r) for r in sorted(hot, key=lambda r: r.get("end", ""))[-3:]]
+        notify(f"Site visits: {len(recent)} in 24h",
+               ("; ".join(parts) or "no engaged visits")[:240],
+               sound="default" if hot else "none")
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        with LOG.open("a") as out:
+            out.write(f"\n## {stamp} (24h summary)\n\n- {len(recent)} visits, {len(hot)} engaged\n")
+            for record in recent:
+                out.write(f"  - {describe(record)}\n")
+        return 0
 
     engaged_fresh = [r for r in fresh if engaged(r)]
     engaged_all = [r for r in records if engaged(r)]
