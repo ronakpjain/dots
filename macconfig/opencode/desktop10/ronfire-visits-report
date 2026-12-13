@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Report new human visits to ronakpjain.com from the ronfire ingress logs.
+
+Runs the existing `ronfire-visitors` archiver on the VPS (idempotent — it dedupes
+by ip+start), pulls the curated visit archive, and notifies about visits not seen
+before. Every run is appended to a local log so nothing is lost if a banner is
+missed.
+
+    ronfire-visits-report              # notify only if there are new visits
+    ronfire-visits-report --always     # always notify (daily summary)
+    ronfire-visits-report --json       # print the digest instead of notifying
+    ronfire-visits-report --days 1     # look-back window for the archiver
+"""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+HOST = "ronak-vps"
+REMOTE_VISITORS = "~/src/ronfire-access-log/ronfire-visitors"
+REMOTE_ARCHIVE = "~/ronfire-ingress/logs/visits.jsonl"
+STATE = Path.home() / ".local/share/opencode/desktop10/work/ronfire-visits-seen.json"
+LOG = Path.home() / ".local/share/opencode/files/docs/ronfire-visits-log.md"
+
+
+def ssh(command: str) -> str:
+    result = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", HOST, command],
+        capture_output=True, text=True, timeout=120,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or f"ssh exited {result.returncode}")
+    return result.stdout
+
+
+def load_state() -> set[str]:
+    try:
+        return set(json.loads(STATE.read_text()).get("seen", []))
+    except (OSError, ValueError):
+        return set()
+
+
+def save_state(seen: set[str]) -> None:
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps({"seen": sorted(seen)}, indent=0) + "\n")
+
+
+def minutes(record: dict) -> int:
+    try:
+        start = datetime.fromisoformat(record["start"])
+        end = datetime.fromisoformat(record["end"])
+    except (KeyError, ValueError):
+        return 0
+    return max(0, int((end - start).total_seconds() // 60))
+
+
+def engaged(record: dict) -> bool:
+    """A page view plus real time on site, or several pages, or sustained loading."""
+    pages = record.get("pages") or []
+    return len(pages) >= 2 or (len(pages) >= 1 and minutes(record) >= 2) or record.get("requests", 0) >= 10
+
+
+def where(record: dict) -> str:
+    parts = [record.get("city"), record.get("region"), record.get("country")]
+    return ", ".join(p for p in parts if p) or "unknown"
+
+
+def describe(record: dict) -> str:
+    pages = record.get("pages") or []
+    shown = ", ".join(pages[:4]) + ("…" if len(pages) > 4 else "")
+    return f"{where(record)} — {minutes(record)}m, {record.get('requests', '?')} req: {shown or '-'}"
+
+
+def notify(title: str, message: str, sound: str = "none") -> None:
+    binary = shutil.which("terminal-notifier")
+    if not binary:
+        return
+    subprocess.run(
+        [binary, "-title", title, "-subtitle", "ronfire", "-message", message[:240],
+         "-group", "ronfire-visits", "-sound", sound],
+        check=False, capture_output=True,
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--days", type=float, default=2, help="look-back for the archiver (default 2)")
+    parser.add_argument("--always", action="store_true", help="notify even when nothing is new")
+    parser.add_argument("--json", action="store_true", help="print the digest, no notification")
+    args = parser.parse_args()
+
+    try:
+        ssh(f"{REMOTE_VISITORS} --days {args.days} --archive {REMOTE_ARCHIVE} >/dev/null")
+        raw = ssh(f"cat {REMOTE_ARCHIVE}")
+    except (RuntimeError, subprocess.TimeoutExpired) as error:
+        print(f"ronfire-visits-report: {error}", file=sys.stderr)
+        return 1
+
+    records = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if record.get("kind") == "human":
+            records.append(record)
+
+    seen = load_state()
+    fresh = [r for r in records if f"{r.get('ip')}|{r.get('start')}" not in seen]
+
+    engaged_fresh = [r for r in fresh if engaged(r)]
+    engaged_all = [r for r in records if engaged(r)]
+
+    if args.json:
+        print(json.dumps({"new": fresh, "engaged_new": engaged_fresh}, indent=2))
+    else:
+        print(f"{len(records)} human visits archived, {len(fresh)} new")
+
+    if not args.json:
+        if engaged_fresh:
+            lines = [describe(r) for r in engaged_fresh[:3]]
+            notify(f"{len(engaged_fresh)} engaged visit{'s' if len(engaged_fresh) != 1 else ''}",
+                   " · ".join(lines), sound="default")
+        elif fresh:
+            notify(f"{len(fresh)} new visit{'s' if len(fresh) != 1 else ''}",
+                   " · ".join(describe(r) for r in fresh[:3]))
+        elif args.always:
+            notify("Site visits", f"No new visitors. {len(records)} archived, {len(engaged_all)} engaged.")
+
+    # Always keep a local record; banners are easy to miss.
+    if fresh or args.always:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        with LOG.open("a") as out:
+            out.write(f"\n## {stamp}\n\n")
+            if fresh:
+                for record in fresh:
+                    badge = " **engaged**" if engaged(record) else ""
+                    out.write(f"- {describe(record)}{badge}\n")
+            else:
+                out.write(f"- No new visitors. {len(records)} archived, {len(engaged_all)} engaged.\n")
+
+    if args.json:
+        return 0  # dry run: leave state and log untouched
+    if fresh:
+        save_state(seen | {f"{r.get('ip')}|{r.get('start')}" for r in fresh})
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

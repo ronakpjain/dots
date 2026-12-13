@@ -127,3 +127,22 @@ This setup expects ten macOS desktops, yabai, and a paired Helium Browse MCP
 browser (`helium-hera` on this Mac). The OpenCode session and timer are stored
 by OpenCode. Their local IDs, the window cache, work notes, and login log live
 in `~/.local/share/opencode/desktop10/`, outside this repository.
+
+## Site-visit reports (`ronfire-visits-report`)
+
+Reports human visits to ronakpjain.com by reusing the VPS's own classifier:
+it runs `ronfire-visitors --archive` (idempotent, dedupes by ip+start) over ssh,
+pulls `~/ronfire-ingress/logs/visits.jsonl`, and notifies about records it hasn't
+seen. State: `~/.local/share/opencode/desktop10/work/ronfire-visits-seen.json`.
+Digest history: `~/.local/share/opencode/files/docs/ronfire-visits-log.md`.
+
+```sh
+ronfire-visits-report            # notify only when there are new human visits
+ronfire-visits-report --always   # notify even when quiet (daily summary)
+ronfire-visits-report --json     # dry run, prints the digest, changes nothing
+ronfire-visits-report --days 1   # look-back window for the archiver
+```
+
+Automations: **Ronfire · visits** (`15 */3 * * *`) and **Ronfire · visits daily**
+(`0 9 * * *`, uses `--always`). A visit counts as "engaged" when it viewed several
+pages, or one page for 2+ minutes, or made 10+ requests.
