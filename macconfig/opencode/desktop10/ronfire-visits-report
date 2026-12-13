@@ -60,9 +60,12 @@ def minutes(record: dict) -> int:
 
 
 def engaged(record: dict) -> bool:
-    """A page view plus real time on site, or several pages, or sustained loading."""
+    """Real interest: several pages, or fewer pages with time spent, or heavy loading."""
     pages = record.get("pages") or []
-    return len(pages) >= 2 or (len(pages) >= 1 and minutes(record) >= 2) or record.get("requests", 0) >= 10
+    return (len(pages) >= 3
+            or (len(pages) >= 2 and minutes(record) >= 1)
+            or len(pages) >= 1 and minutes(record) >= 5
+            or record.get("requests", 0) >= 10)
 
 
 def where(record: dict) -> str:
