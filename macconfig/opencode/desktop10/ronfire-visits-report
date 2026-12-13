@@ -60,12 +60,30 @@ def minutes(record: dict) -> int:
 
 
 def engaged(record: dict) -> bool:
-    """Real interest: several pages, or fewer pages with time spent, or heavy loading."""
-    pages = record.get("pages") or []
-    return (len(pages) >= 3
-            or (len(pages) >= 2 and minutes(record) >= 1)
-            or len(pages) >= 1 and minutes(record) >= 5
-            or record.get("requests", 0) >= 10)
+    """Real interest: a minute on site, or three-plus pages read quickly."""
+    return minutes(record) >= 1 or len(record.get("pages") or []) >= 3
+
+
+DATACENTER = ("your-server.de", "hetzner", "amazonaws", "googleusercontent",
+              "cloudfront", "azure", "microsoft", "ovh", "digitalocean",
+              "linode", "vultr", "oraclecloud", "alibaba", "tencent",
+              "scaleway", "contabo", "choopa", "m247", "twitter", "facebook")
+
+
+def reverse_dns(ip: str) -> str:
+    try:
+        out = subprocess.run(["dig", "+short", "+time=2", "+tries=1", "-x", ip],
+                             capture_output=True, text=True, timeout=5)
+        return out.stdout.strip().splitlines()[0].rstrip(".") if out.stdout.strip() else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def annotate(record: dict) -> None:
+    ptr = reverse_dns(str(record.get("ip") or ""))
+    if ptr:
+        record["ptr"] = ptr
+        record["datacenter"] = any(p in ptr.lower() for p in DATACENTER)
 
 
 def where(record: dict) -> str:
@@ -82,6 +100,8 @@ def describe(record: dict) -> str:
     internal = {"", "ronakpjain.com", "www.ronakpjain.com"}
     via = f" via {ref}" if ref not in internal else ""
     again = " (returning)" if record.get("returning") else ""
+    if record.get("datacenter"):
+        again += " [datacenter]"
     return f"{where(record)}{on}{via}{again} — {minutes(record)}m, {record.get('requests', '?')} req: {shown or '-'}"
 
 
@@ -137,7 +157,9 @@ def main() -> int:
                 continue
             if when >= cutoff:
                 recent.append(record)
-        hot = [r for r in recent if engaged(r)]
+        for record in recent:
+            annotate(record)
+        hot = [r for r in recent if engaged(r) and not r.get("datacenter")]
         print(f"last 24h: {len(recent)} visits, {len(hot)} engaged")
         parts = [describe(r) for r in sorted(hot, key=lambda r: r.get("end", ""))[-3:]]
         notify(f"Site visits: {len(recent)} in 24h",
@@ -151,7 +173,9 @@ def main() -> int:
                 out.write(f"  - {describe(record)}\n")
         return 0
 
-    engaged_fresh = [r for r in fresh if engaged(r)]
+    for record in fresh:
+        annotate(record)
+    engaged_fresh = [r for r in fresh if engaged(r) and not r.get("datacenter")]
     engaged_all = [r for r in records if engaged(r)]
 
     if args.json:
