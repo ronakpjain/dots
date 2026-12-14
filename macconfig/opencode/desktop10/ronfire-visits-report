@@ -160,9 +160,10 @@ def main() -> int:
         for record in recent:
             annotate(record)
         hot = [r for r in recent if engaged(r) and not r.get("datacenter")]
-        print(f"last 24h: {len(recent)} visits, {len(hot)} engaged")
+        print(f"last 24h: {len(recent)} visits, {len(hot)} engaged "
+              f"({len(records)} archived overall)")
         parts = [describe(r) for r in sorted(hot, key=lambda r: r.get("end", ""))[-3:]]
-        notify(f"Site visits: {len(recent)} in 24h",
+        notify(f"Site visits: {len(recent)} in 24h ({len(records)} archived)",
                ("; ".join(parts) or "no engaged visits")[:240],
                sound="default" if hot else "none")
         LOG.parent.mkdir(parents=True, exist_ok=True)
