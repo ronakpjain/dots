@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Open the ronfire visitor globe TUI on ronak-vps."""
+
+import shlex
+import subprocess
+import sys
+
+HOST = "ronak-vps"
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    remote = "~/bin/ronfire-map"
+    if args:
+        remote += " " + " ".join(shlex.quote(arg) for arg in args)
+    interactive = sys.stdout.isatty() and "--snapshot" not in args
+    command = [
+        "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+    ]
+    if interactive:
+        command.append("-t")
+    command.extend([HOST, remote])
+    try:
+        return subprocess.call(command)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -143,6 +143,15 @@ ronfire-visits-report --json     # dry run, prints the digest, changes nothing
 ronfire-visits-report --days 1   # look-back window for the archiver
 ```
 
+### Globe TUI
+
+`ronfire-visits-map` opens `~/bin/ronfire-map` on `ronak-vps` over ssh:
+a braille globe of all sessions in the log window, clickable clusters that
+expand into pins, clickable visit list/details, and `Human` / `Not human` /
+`All` filters. `--filter human` starts filtered; `--archive
+~/ronfire-ingress/logs/visits.jsonl` shows the curated archive; `--snapshot`
+prints one plain-text frame without a tty.
+
 Automations: **Ronfire · visits** (`15 */3 * * *`) and **Ronfire · visits daily**
 (`0 9 * * *`, uses `--always`). A visit counts as "engaged" when it spent at least
 a minute on site; datacenter PTRs are excluded from engaged counts. Reverse DNS
