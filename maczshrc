@@ -175,11 +175,69 @@ compinit
 # Functions
 # -----------------------------------------------------------------------------
 
-# Open command in background and exit
+# Run a GUI app with the terminal out of the way; closing the app brings the
+# terminal back. Ghostty exposes app-wide visibility, and AppleScript from one
+# of its shells is self-targeting, so macOS skips the Automation prompt.
 openclose() {
-  "$@" &
-  disown
-  exit
+  emulate -L zsh
+
+  if (( $# == 0 )); then
+    print -u2 -- 'Usage: openclose <command> [args...]'
+    return 2
+  fi
+
+  local -i hidden=0
+  if _openclose_ghostty_front && _openclose_ghostty_toggle; then
+    hidden=1
+  fi
+
+  "$@"
+  local -i exit_code=$?
+
+  # Skip the restore when the terminal was already brought back by hand.
+  if (( hidden )) && ! _openclose_ghostty_front; then
+    _openclose_ghostty_toggle
+  fi
+
+  return $exit_code
+}
+
+# True when this shell runs inside Ghostty and Ghostty is frontmost.
+_openclose_ghostty_front() {
+  emulate -L zsh
+
+  [[ "${(L)TERM_PROGRAM}" == ghostty ]] || return 1
+  [[ -n "$TTY" ]] || return 1
+
+  local asn info
+  asn=$(command lsappinfo front 2>/dev/null) || return 1
+  [[ -n "$asn" ]] || return 1
+  info=$(command lsappinfo info -only bundleid "$asn" 2>/dev/null) || return 1
+  [[ "$info" == *'bundleID="com.mitchellh.ghostty"'* ]]
+}
+
+# Toggle app-wide Ghostty visibility, targeting this shell's own surface.
+_openclose_ghostty_toggle() {
+  emulate -L zsh
+
+  [[ -n "$TTY" ]] || return 1
+
+  local result
+  result=$(command osascript - "$TTY" 2>/dev/null <<'APPLESCRIPT'
+on run argv
+  tell application id "com.mitchellh.ghostty"
+    try
+      set targetTerminal to first terminal whose tty is (item 1 of argv)
+    on error
+      return false
+    end try
+    return perform action "toggle_visibility" on targetTerminal
+  end tell
+end run
+APPLESCRIPT
+) || return 1
+
+  [[ "$result" == true ]]
 }
 
 # Create fresh sessions remotely; attach/list are explicit to avoid surprises.
