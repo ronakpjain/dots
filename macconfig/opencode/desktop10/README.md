@@ -147,8 +147,9 @@ ronfire-visits-report --days 1   # look-back window for the archiver
 
 `ronfire-visits-map` opens `~/bin/ronfire-map` on `ronak-vps` over ssh:
 a braille globe of all sessions in the log window, clickable clusters that
-expand into pins, clickable visit list/details, and `Human` / `Not human` /
-`All` filters. `--filter human` starts filtered; `--archive
+expand into pins, clickable visit list/details, `Human` / `Not human` /
+`All` filters, and a `last updated` source timestamp (`u` refreshes).
+`--filter human` starts filtered; `--archive
 ~/ronfire-ingress/logs/visits.jsonl` shows the curated archive; `--snapshot`
 prints one plain-text frame without a tty.
 
