@@ -60,8 +60,8 @@ def minutes(record: dict) -> int:
 
 
 def engaged(record: dict) -> bool:
-    """Real interest: a minute on site, or three-plus pages read quickly."""
-    return minutes(record) >= 1 or len(record.get("pages") or []) >= 3
+    """Real interest means time: a crawler can fetch three pages in two seconds."""
+    return minutes(record) >= 1
 
 
 DATACENTER = ("your-server.de", "hetzner", "amazonaws", "googleusercontent",
