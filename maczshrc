@@ -241,7 +241,9 @@ APPLESCRIPT
 }
 
 # Create fresh sessions remotely; attach/list are explicit to avoid surprises.
-# This SSH command is noninteractive, so set UTF-8 before tmux starts.
+# zmx passes the terminal stream through so Ghostty keeps native scrollback
+# and restores session output on reattach. This SSH command is
+# noninteractive, so set UTF-8 before zmx starts.
 hercules() {
   local mode="new"
   local session
@@ -257,7 +259,7 @@ hercules() {
           return 0
           ;;
         --list)
-          ssh Hercules tmux list-sessions
+          ssh Hercules zmx list
           return $?
           ;;
         --attach)
@@ -288,12 +290,14 @@ hercules() {
     return 2
   fi
 
-  local remote_command="LANG=en_US.UTF-8 tmux new-session -s $session"
+  local remote_command
   if [[ "$mode" == 'attach' ]]; then
-    remote_command="LANG=en_US.UTF-8 tmux new-session -A -s $session"
+    remote_command="LANG=en_US.UTF-8 zmx attach '$session'"
+  else
+    remote_command="if zmx list --short 2>/dev/null | grep -Fxq -- '$session'; then echo 'Hercules session already exists: $session' >&2; exit 1; fi; LANG=en_US.UTF-8 zmx attach '$session'"
   fi
 
-  print -r -- "Hercules tmux session ($mode): $session"
+  print -r -- "Hercules zmx session ($mode): $session"
   ssh -t Hercules "$remote_command"
 }
 

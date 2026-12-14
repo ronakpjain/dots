@@ -85,7 +85,7 @@ yay_install uwsm  # universal wayland session manager
 # ── Terminal & shell ───────────────────────────────────
 info "Installing terminal & shell packages..."
 yay_install kitty
-yay_install tmux
+yay_install zmx
 yay_install ghostty
 yay_install zsh
 yay_install zsh-autosuggestions
@@ -247,9 +247,6 @@ link "$DOTS/zathura"                "$HOME_DIR/.config/zathura"
 
 # OpenCode
 link "$DOTS/linuxconfig/opencode"   "$HOME_DIR/.config/opencode"
-
-# tmux (Hercules remote session)
-link "$DOTS/tmux/tmux.conf"         "$HOME_DIR/.config/tmux/tmux.conf"
 
 # Pi
 link "$DOTS/pi"                     "$HOME_DIR/.pi"

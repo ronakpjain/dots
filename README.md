@@ -73,10 +73,10 @@ The script installs everything: yay packages, zsh plugins, symlinks, Neovim plug
 - [vivid](https://github.com/sharkdp/vivid) LS_COLORS with Catppuccin Mocha
 - [eza](https://github.com/eza-community/eza) as `ls` replacement with icons
 
-### Hercules tmux access
-On macOS, run `hercules` to SSH to Hercules and create a fresh remote tmux session on every invocation. The default name is unique; `hercules work` creates a named session (and fails if that name already exists), `hercules --attach work` reconnects, and `hercules --list` lists sessions. Tmux runs on Hercules, not locally. The Hercules config is `~/.config/tmux/tmux.conf`, installed by `setup-linux.sh`.
+### Hercules zmx access
+On macOS, run `hercules` to SSH to Hercules and create a fresh remote zmx session on every invocation. The default name is unique; `hercules work` creates a named session (and fails if that name already exists), `hercules --attach work` reconnects, and `hercules --list` lists sessions. zmx runs on Hercules, not locally. Detach with Ctrl-\ (`^\`) or by closing the terminal window; reattach with `hercules --attach <session-name>`.
 
-Ghostty mouse/trackpad scrolling is routed to tmux's 100,000-line pane history. Tmux owns scrollback while active; use the wheel/trackpad or tmux copy-mode (`prefix` + `[`) to browse remote history rather than relying on Ghostty's native scrollback search. Install tmux on Hercules with `sudo pacman -S --needed tmux` if it is not already installed.
+zmx passes the terminal stream through, so Ghostty's native scrollback, scrolling, and search keep working, and reattaching restores the session's recent output. Install zmx on Hercules with `yay -S --needed zmx` if it is not already installed.
 
 ### macOS — Symlinks
 
@@ -110,7 +110,7 @@ Ghostty mouse/trackpad scrolling is routed to tmux's 100,000-line pane history. 
 | Category | Packages |
 |---|---|
 | **Tiling WM** | hyprland, niri, waybar, rofi, hyprlock, hyprpaper, awww-bin, uwsm |
-| **Terminal & Shell** | kitty, ghostty, tmux, zsh, eza, fzf, fd, ripgrep, zoxide, vivid, tree |
+| **Terminal & Shell** | kitty, ghostty, zmx, zsh, eza, fzf, fd, ripgrep, zoxide, vivid, tree |
 | **Editors** | neovim |
 | **Languages** | python, nodejs, bun, go, rust, lua, luajit |
 | **LSP & Formatters** | stylua, prettier, python-lsp-server, python-debugpy, gopls, rust-analyzer, lua-language-server, clang, lldb, texlab, texlive-binextra, svelte-language-server, typescript-language-server, neocmakelsp, marksman, verible, ty, tree-sitter |
