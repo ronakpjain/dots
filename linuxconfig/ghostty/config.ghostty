@@ -1,6 +1,10 @@
 # === Theme (Catppuccin Mocha) ===
 theme = Catppuccin Mocha
 
+# === Cursor ===
+# Keep a bar cursor by default in remote shells and after terminal resets.
+cursor-style = bar
+
 # === Window padding ===
 window-padding-x = 10
 window-padding-y = 10

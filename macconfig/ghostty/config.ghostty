@@ -1,6 +1,11 @@
 # === Theme (Catppuccin Mocha) ===
 theme = Catppuccin Mocha
 
+# === Cursor ===
+# zmx resets the terminal on detach and remote shells lack Ghostty's shell
+# integration; keep bar as the default rather than falling back to block.
+cursor-style = bar
+
 # === Window padding ===
 window-padding-x = 10
 window-padding-y = 8

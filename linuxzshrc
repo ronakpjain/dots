@@ -93,13 +93,24 @@ zstyle ':completion:*' cache-path "$HOME/.zsh/cache"
 # Vi mode
 bindkey -v
 
-# Terminal application mode
+# Terminal application mode and cursor shape (bar in insert, block in normal).
+_cursor_shape() {
+  case ${KEYMAP-} in
+    vicmd|visual) print -rn -- $'\e[2 q' ;;
+    *) print -rn -- $'\e[6 q' ;;
+  esac
+}
 if (( ${+terminfo[smkx]} )) && (( ${+terminfo[rmkx]} )); then
-  function zle-line-init() { echoti smkx; }
+  function zle-line-init() { echoti smkx; _cursor_shape; }
   function zle-line-finish() { echoti rmkx; }
-  zle -N zle-line-init
-  zle -N zle-line-finish
+else
+  function zle-line-init() { _cursor_shape; }
+  function zle-line-finish() { :; }
 fi
+function zle-keymap-select() { _cursor_shape; }
+zle -N zle-line-init
+zle -N zle-line-finish
+zle -N zle-keymap-select
 
 # History search with arrow keys (works in both emacs and vi mode)
 autoload -U up-line-or-beginning-search down-line-or-beginning-search
