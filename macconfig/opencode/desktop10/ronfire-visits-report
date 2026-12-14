@@ -61,29 +61,7 @@ def minutes(record: dict) -> int:
 
 def engaged(record: dict) -> bool:
     """Real interest means time: a crawler can fetch three pages in two seconds."""
-    return minutes(record) >= 1
-
-
-DATACENTER = ("your-server.de", "hetzner", "amazonaws", "googleusercontent",
-              "cloudfront", "azure", "microsoft", "ovh", "digitalocean",
-              "linode", "vultr", "oraclecloud", "alibaba", "tencent",
-              "scaleway", "contabo", "choopa", "m247", "twitter", "facebook")
-
-
-def reverse_dns(ip: str) -> str:
-    try:
-        out = subprocess.run(["dig", "+short", "+time=2", "+tries=1", "-x", ip],
-                             capture_output=True, text=True, timeout=5)
-        return out.stdout.strip().splitlines()[0].rstrip(".") if out.stdout.strip() else ""
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
-def annotate(record: dict) -> None:
-    ptr = reverse_dns(str(record.get("ip") or ""))
-    if ptr:
-        record["ptr"] = ptr
-        record["datacenter"] = any(p in ptr.lower() for p in DATACENTER)
+    return minutes(record) >= 1 and not record.get("datacenter")
 
 
 def where(record: dict) -> str:
@@ -126,7 +104,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        ssh(f"{REMOTE_VISITORS} --days {args.days} --archive {REMOTE_ARCHIVE} >/dev/null")
+        ssh(f"{REMOTE_VISITORS} --days {args.days} --ptr --archive {REMOTE_ARCHIVE} >/dev/null")
         raw = ssh(f"cat {REMOTE_ARCHIVE}")
     except (RuntimeError, subprocess.TimeoutExpired) as error:
         print(f"ronfire-visits-report: {error}", file=sys.stderr)
@@ -157,9 +135,7 @@ def main() -> int:
                 continue
             if when >= cutoff:
                 recent.append(record)
-        for record in recent:
-            annotate(record)
-        hot = [r for r in recent if engaged(r) and not r.get("datacenter")]
+        hot = [r for r in recent if engaged(r)]
         print(f"last 24h: {len(recent)} visits, {len(hot)} engaged "
               f"({len(records)} archived overall)")
         parts = [describe(r) for r in sorted(hot, key=lambda r: r.get("end", ""))[-3:]]
@@ -174,9 +150,7 @@ def main() -> int:
                 out.write(f"  - {describe(record)}\n")
         return 0
 
-    for record in fresh:
-        annotate(record)
-    engaged_fresh = [r for r in fresh if engaged(r) and not r.get("datacenter")]
+    engaged_fresh = [r for r in fresh if engaged(r)]
     engaged_all = [r for r in records if engaged(r)]
 
     if args.json:

@@ -144,5 +144,6 @@ ronfire-visits-report --days 1   # look-back window for the archiver
 ```
 
 Automations: **Ronfire · visits** (`15 */3 * * *`) and **Ronfire · visits daily**
-(`0 9 * * *`, uses `--always`). A visit counts as "engaged" when it viewed several
-pages, or one page for 2+ minutes, or made 10+ requests.
+(`0 9 * * *`, uses `--always`). A visit counts as "engaged" when it spent at least
+a minute on site; datacenter PTRs are excluded from engaged counts. Reverse DNS
+annotation comes from the archiver's cached `--ptr` data on the VPS.
