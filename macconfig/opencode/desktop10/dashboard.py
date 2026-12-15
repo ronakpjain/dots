@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +18,7 @@ STATE = Path.home() / ".local/share/opencode/desktop10"
 SITE = STATE / "dashboard"
 SOURCE = Path(__file__).resolve().parent
 CHAT = SOURCE / "chat.js"
+CHOICES = STATE / "dashboard-choices.json"
 HOST, PORT = "127.0.0.1", 7810
 ORIGIN = f"http://{HOST}:{PORT}"
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css",
@@ -167,6 +169,34 @@ def live():
         return snapshot
 
 
+choice_lock = threading.Lock()
+
+
+def choices():
+    return json.loads(CHOICES.read_bytes()) if CHOICES.exists() else {}
+
+
+def save_choice(key, value):
+    # A layout change must never replace Ronak's answers. Update just one
+    # field, with an atomic rename so the agent can read during a save.
+    with choice_lock:
+        saved = choices()
+        if value is None:
+            saved.pop(key, None)
+        else:
+            saved[key] = {"value": value, "updated": dt.datetime.now(dt.UTC).isoformat()}
+        data = json.dumps(saved, indent=2, allow_nan=False).encode()
+        with tempfile.NamedTemporaryFile(dir=CHOICES.parent, delete=False) as tmp:
+            path = Path(tmp.name)
+            try:
+                tmp.write(data)
+                tmp.flush()
+                path.replace(CHOICES)
+            finally:
+                path.unlink(missing_ok=True)
+        return saved.get(key)
+
+
 def files():
     return {f.name: f for f in SITE.iterdir() if f.suffix in TYPES and not f.is_symlink()
             and re.fullmatch(r"[\w-]+\.\w+", f.name) and f.is_file()}
@@ -180,11 +210,28 @@ def version(site):
 # Injected into any HTML document, so a complete rewrite still hot-reloads.
 RELOAD = """<script>(() => {
   const version = %s;
+  let saves = 0;
+  const request = async options => {
+    const response = await fetch('/api/choices', options);
+    if (!response.ok) throw new Error('Dashboard choices unavailable');
+    return response.json();
+  };
+  window.desktop10 = {
+    load: () => request(),
+    async save(key, value) {
+      saves++;
+      try {
+        return await request({method:'POST', keepalive:true,
+          headers:{'Content-Type':'application/json','X-Desktop10':'choices'},
+          body:JSON.stringify({key,value})});
+      } finally { saves--; }
+    }
+  };
   async function check() {
     if (document.hidden) return;
     try {
       const response = await fetch('/version');
-      if (response.ok && await response.text() !== version && !document.body.hasAttribute('data-chat-sending'))
+      if (response.ok && await response.text() !== version && !saves && !document.body.hasAttribute('data-chat-sending'))
         location.reload();
     } catch {}
   }
@@ -197,24 +244,32 @@ class Dashboard(BaseHTTPRequestHandler):
     def log_request(self, *args):
         pass
 
-    def chat(self, message_id=None):
+    def do_POST(self):
+        if self.path not in ("/api/chat", "/api/choices"):
+            return self.send_error(404)
         if (self.headers.get("Host") != f"{HOST}:{PORT}"
                 or self.headers.get("Sec-Fetch-Site") != "same-origin"
-                or self.headers.get("X-Desktop10") != "chat"
-                or (not message_id and self.headers.get("Origin") != ORIGIN)):
+                or self.headers.get("X-Desktop10") != self.path.split("/")[-1]
+                or self.headers.get("Origin") != ORIGIN):
             return self.send_error(403)
+        if self.headers.get_content_type() != "application/json":
+            return self.send_error(415)
         try:
-            session = "/api/session/" + (STATE / "session-id").read_text().strip()
-            if message_id:
-                result = chat_reply(session, message_id)
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 24576:
+                return self.send_error(413)
+            body = json.loads(self.rfile.read(size))
+            if not isinstance(body, dict):
+                return self.send_error(400)
+            if self.path == "/api/choices":
+                key = body.get("key")
+                if (not isinstance(key, str) or not re.fullmatch(r"[a-z0-9][a-z0-9:._-]{0,95}", key)
+                        or "value" not in body):
+                    return self.send_error(400)
+                result = save_choice(key, body["value"])
             else:
-                if self.headers.get_content_type() != "application/json":
-                    return self.send_error(415)
-                size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 24576:
-                    return self.send_error(413)
-                body = json.loads(self.rfile.read(size))
-                text = body.get("text") if isinstance(body, dict) else None
+                session = "/api/session/" + (STATE / "session-id").read_text().strip()
+                text = body.get("text")
                 if not isinstance(text, str) or not text.strip() or len(text) > 4000:
                     return self.send_error(400)
                 prompt = api("post", session + "/prompt", {
@@ -223,14 +278,9 @@ class Dashboard(BaseHTTPRequestHandler):
                 result = {"id": prompt["id"], "state": "queued"}
         except (OSError, KeyError, TypeError, subprocess.SubprocessError):
             return self.send_error(503)
-        except ValueError:
+        except (ValueError, RecursionError):
             return self.send_error(400)
         self.respond(json.dumps(result).encode(), "application/json")
-
-    def do_POST(self):
-        if self.path != "/api/chat":
-            return self.send_error(404)
-        self.chat()
 
     def do_GET(self):
         if (self.headers.get("Host") != f"{HOST}:{PORT}"
@@ -240,11 +290,17 @@ class Dashboard(BaseHTTPRequestHandler):
             return self.send_error(403)
         path = urlsplit(self.path).path
         reply = re.fullmatch(r"/api/chat/(msg_[a-zA-Z0-9_-]{1,100})", path)
-        if reply:
-            return self.chat(reply[1])
         try:
             site = files()
-            if path == "/api/live":
+            if reply:
+                if (self.headers.get("Sec-Fetch-Site") != "same-origin"
+                        or self.headers.get("X-Desktop10") != "chat"):
+                    return self.send_error(403)
+                session = "/api/session/" + (STATE / "session-id").read_text().strip()
+                data, mime = json.dumps(chat_reply(session, reply[1])).encode(), "application/json"
+            elif path == "/api/choices":
+                data, mime = json.dumps(choices()).encode(), "application/json"
+            elif path == "/api/live":
                 data, mime = live(), "application/json"
             elif path == "/_desktop10/chat.js":
                 data, mime = CHAT.read_bytes(), TYPES[".js"]
@@ -258,7 +314,7 @@ class Dashboard(BaseHTTPRequestHandler):
                 data, mime = file.read_bytes(), TYPES[file.suffix]
                 if file.suffix == ".html":
                     data += (RELOAD % json.dumps(stamp)).encode()
-        except OSError:
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             return self.send_error(503)
         self.respond(data, mime)
 

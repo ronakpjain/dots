@@ -55,8 +55,8 @@ Open <http://127.0.0.1:7810/> or run `opencode-desktop10 dashboard`.
 The `com.ronak.opencode-dashboard` LaunchAgent keeps the loopback server
 running across logins. It never opens a browser on startup. The first page
 includes a focus list, searchable history and reviews, hourly inbox counts
-and a status button with schedule and URL watcher details. Focus checkboxes
-stay in this browser. Edit review statuses in the regular queue.
+and a status button with schedule and URL watcher details. Edit review
+statuses in the regular queue.
 
 The agent edits **`~/.local/share/opencode/desktop10/dashboard/index.html`**
 directly. It can change the whole layout and the CSS and JS alongside it.
@@ -81,6 +81,15 @@ the agent-edited files. `POST /api/chat` accepts only text for the configured
 session. `GET /api/chat/<message-id>` returns a dashboard turn's status and
 assistant text. Both require same-origin dashboard requests. The live page
 is trusted local code: never embed untrusted scripts or raw HTML from feeds.
+
+**Saved artifacts.** For a checklist, comparison or custom control, call
+`await desktop10.save("project:task", value)` after a user edit. Use stable
+lowercase keys and JSON values; `null` clears that key. After DOMContentLoaded,
+`await desktop10.load()` returns all `{value, updated}` records keyed by id.
+Show a save error if the promise rejects. The server writes one key at a time
+to `~/.local/share/opencode/desktop10/dashboard-choices.json` outside the site,
+so the agent can read the choices on later scans even with the page closed.
+Only controls wired to this API share state with the agent.
 
 `setup-mac.sh` links the server and loads the job on a configured Mac.
 `opencode-desktop10 dashboard install` copies missing starter assets from
