@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1e1e2e">
+  <title>Desktop 10</title>
+  <link rel="icon" href="/bot.svg">
+  <link rel="preload" href="/Hack-Regular.woff2" as="font" crossorigin>
+  <link rel="preload" href="/Hack-Bold.woff2" as="font" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/landscape.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="#overview"><img src="/bot.svg" alt="" width="32">Desktop 10</a>
+    <nav aria-label="Dashboard">
+      <a href="#overview" aria-current="page">Overview</a>
+      <a href="#activity">Activity</a>
+      <a href="#review">Review <span id="count" hidden></span></a>
+    </nav>
+    <button class="search" id="find" aria-label="Search dashboard">
+      <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <span>Search</span><kbd>⌘ K</kbd>
+    </button>
+  </header>
+  <main>
+    <div id="overview">
+      <section class="banner">
+        <canvas id="scene" aria-hidden="true" width="360" height="100"></canvas>
+        <div class="intro">
+          <button class="status" id="status" aria-haspopup="dialog">
+            <i></i><span id="health">Connecting</span>
+            <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+          <h1><span id="greeting">Hello</span>, Ronak<span class="caret">_</span></h1>
+          <div id="date"></div>
+          <div class="cycle">
+            <svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 15 4M4 12a8 8 0 0 0 15 4"/></svg>
+            <span id="next">Checking schedule…</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- The whole document is yours to edit, including this initial focus list. -->
+      <div class="columns">
+        <section class="panel focus">
+          <div class="heading">
+            <h2><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>Today’s focus</h2>
+            <span id="progress"></span>
+          </div>
+          <div id="plan">
+            <article>
+              <input type="checkbox" id="review-start" aria-label="Review open decisions">
+              <details><summary>Review open decisions<small>Check the review queue</small></summary>
+                <p>See the <a href="#review">open items</a> and what each needs from you.</p>
+              </details>
+            </article>
+            <article>
+              <input type="checkbox" id="changes-start" aria-label="Catch up on recent work">
+              <details><summary>Catch up on recent work<small>Read the latest agent updates</small></summary>
+                <p>Open <a href="#activity">activity</a> for the latest work log and events.</p>
+              </details>
+            </article>
+          </div>
+        </section>
+        <section class="panel recent">
+          <div class="heading">
+            <h2><svg viewBox="0 0 24 24"><path d="M2 12h5l4-9 4 18 3-9h4"/></svg>Recent activity</h2>
+            <a href="#activity">View all →</a>
+          </div>
+          <ol class="timeline" id="recent"></ol>
+        </section>
+      </div>
+    </div>
+
+    <section id="activity" hidden>
+      <h1>Activity</h1>
+      <div id="history" class="panel"></div>
+    </section>
+    <section id="review" hidden>
+      <div class="heading">
+        <h1>Review queue</h1>
+        <select aria-label="Filter reviews" id="filter">
+          <option value="">All items</option><option value="open">Open</option><option value="done">Done</option>
+        </select>
+      </div>
+      <p>Use <kbd>alt-n</kbd> to read full drafts and update their status in the queue.</p>
+      <div id="items"></div>
+    </section>
+    <section class="panel pulse" id="pulse">
+      <div class="heading">
+        <h2><svg viewBox="0 0 24 24"><path d="M3 20V9m6 11V4m6 16v-7m6 7V7"/></svg>Inbox traffic</h2>
+        <select id="source" aria-label="Event type">
+          <option value="all">All events</option><option value="mail">Mail</option>
+          <option value="messages">Messages</option><option value="other">Other</option>
+        </select>
+      </div>
+      <div id="summary"></div>
+      <div id="chart"></div>
+      <div class="axis"><span>23h ago</span><span>12h ago</span><span>Now</span></div>
+    </section>
+  </main>
+  <footer><button id="info">Agent details ↗</button><span id="sync"></span></footer>
+
+  <dialog id="session" aria-labelledby="session-title">
+    <div class="heading"><h2 id="session-title">Agent details</h2><button aria-label="Close">×</button></div>
+    <dl id="metrics"></dl>
+    <h3>URL watchers</h3>
+    <div id="watchers"></div>
+  </dialog>
+  <dialog id="search" aria-label="Search dashboard">
+    <div class="heading">
+      <input id="query" type="search" placeholder="Search focus, activity, reviews…" aria-label="Search text" autofocus>
+      <button aria-label="Close">×</button>
+    </div>
+    <div id="matches"></div>
+  </dialog>
+</body>
+</html>
