@@ -11,6 +11,7 @@ opencode-desktop10 open
 opencode-desktop10 dashboard  # Open the local dashboard in your default browser
 opencode-desktop10 prompt "Look into this"
 opencode-desktop10 status
+opencode-desktop10 context scan  # Preview the handoff without claiming events
 opencode-desktop10 pause   # Resume with opencode-desktop10 resume.
 opencode-desktop10 review  # Open INDEX.md; window closes when nvim exits (alt-n)
 ```
@@ -36,27 +37,22 @@ The chat transcript is hot, lossy context. The durable handoff is a small set
 of files in `~/.local/share/opencode/desktop10/work/`:
 
 - `PRIORITIES.md` — what the session should work on.
-- `STATE.md` — current goal, method, decisions, blockers, and next action.
-  Kept under 25 lines.
+- `STATE.md` — Next, Waiting, Decisions. At most 25 lines.
 - `WORKLOG.md` — append-only results with source links.
-- other `*.md` files — cold evidence and drafts linked from the work log.
+- `README.md` — topic index for evidence and drafts, read on demand.
 
-This follows the useful parts of OpenClaw and Hermes: keep memory small and
-curated, separate durable notes from the model window, checkpoint with exact
-identifiers before compaction, and start new sessions at natural boundaries.
-See [CONTEXT.md](CONTEXT.md) for the research and rules.
-
-The `context` helper still exists for automation: it reports sizes, can emit a
-bounded reload brief, and checks that the handoff is healthy.
+[desktop10.md](desktop10.md) is the persistent `desktop10` session instruction.
+`context scan` prints the checkpoint, standing priorities, three recent
+headings, recent saved keys with checkbox states, and pending event count.
+Look up free-form responses only for the relevant task. See [CONTEXT.md](CONTEXT.md).
 
 ## Dashboard
 
 Open <http://127.0.0.1:7810/> or run `opencode-desktop10 dashboard`.
 The `com.ronak.opencode-dashboard` LaunchAgent keeps the loopback server
-running across logins. It never opens a browser on startup. The first page
-includes a focus list, searchable history and reviews, hourly inbox counts
-and a status button with schedule and URL watcher details. Edit review
-statuses in the regular queue.
+running across logins. It never opens a browser on startup. Keep the overview
+to one next action and up to two other urgent items. Put notes and scripts
+behind task links, and keep history and traffic in Activity.
 
 The agent edits **`~/.local/share/opencode/desktop10/dashboard/index.html`**
 directly. It can change the whole layout and the CSS and JS alongside it.
@@ -157,10 +153,9 @@ See [HOOKS.md](HOOKS.md) for the schema and integration examples.
 
 ## Memory updates
 
-Durable memory updates are part of normal work. The agent writes `STATE.md` and
-`WORKLOG.md` immediately when a decision, blocker, exact identifier, or next
-action appears, and verifies the write instead of claiming it. See the memory
-policy in [CONTEXT.md](CONTEXT.md).
+Save decisions, commitments, deadlines, blockers, lasting preferences and
+explicit requests to remember. Keep the checkpoint current and use the work
+log for meaningful results only. See [CONTEXT.md](CONTEXT.md).
 
 ## Tool catalog (OpenCode 2.5.1)
 
