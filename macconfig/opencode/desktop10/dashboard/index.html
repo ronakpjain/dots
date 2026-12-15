@@ -40,37 +40,17 @@
         </div>
       </section>
 
-      <!-- The whole document is yours to edit, including this initial focus list. -->
-      <div class="columns">
-        <section class="panel focus">
-          <div class="heading">
-            <h2><svg viewBox="0 0 24 24"><path d="M3 6l2 2 4-5M3 16l2 2 4-5M13 6h8M13 16h8"/></svg>Your next steps</h2>
-            <span id="progress"></span>
-          </div>
-          <div id="plan">
-            <article>
-              <input type="checkbox" id="review-start" aria-label="Review open decisions">
-              <details><summary>Review open decisions<small>Check the review queue</small></summary>
-                <p>See the <a href="#review">open items</a> and what each needs from you.</p>
-              </details>
-            </article>
-            <article>
-              <input type="checkbox" id="changes-start" aria-label="Catch up on recent work">
-              <details><summary>Catch up on recent work<small>Read the latest agent updates</small></summary>
-                <p>Open <a href="#activity">activity</a> for the latest work log and events.</p>
-              </details>
-            </article>
-          </div>
-          <small id="plan-save" role="status"></small>
-        </section>
-        <section class="panel recent">
-          <div class="heading">
-            <h2><svg viewBox="0 0 24 24"><path d="M2 12h5l4-9 4 18 3-9h4"/></svg>Recent activity</h2>
-            <a href="#activity">View all →</a>
-          </div>
-          <ol class="timeline" id="recent"></ol>
-        </section>
-      </div>
+      <section class="panel focus" hidden>
+        <div class="heading">
+          <h2><svg viewBox="0 0 24 24"><path d="M3 6l2 2 4-5M3 16l2 2 4-5M13 6h8M13 16h8"/></svg>Your next steps</h2>
+          <span id="progress"></span>
+        </div>
+        <div id="plan">
+          <!-- Up to three real tasks. Each article pairs a checkbox (stable
+               id and aria-label) with details containing a summary and links. -->
+        </div>
+        <small id="plan-save" role="status"></small>
+      </section>
     </div>
 
     <section id="activity" hidden>

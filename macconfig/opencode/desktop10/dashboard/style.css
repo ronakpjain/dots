@@ -69,7 +69,7 @@ h1 {font-size:clamp(26px,3.2vw,38px)}
 .priority summary {color:var(--peach)}
 .priority input {border-color:var(--peach)}
 #plan-save:not(:empty) {margin-top:14px}
-.columns {display:grid;grid-template-columns:1.06fr 1fr;gap:20px;margin-top:20px}
+.focus {margin-top:20px}
 .panel {padding:24px 26px;min-width:0}
 .heading,footer {justify-content:space-between;gap:12px}
 .heading {min-height:32px}
@@ -109,8 +109,6 @@ details p,#items p,#watchers p {margin-top:12px;font-size:13px;line-height:1.7}
 .timeline li::before {content:"";position:absolute;top:7px;left:0;color:#7f849c}
 .timeline li:first-child::before {color:var(--peach);box-shadow:0 0 0 4px #fab38719}
 .timeline time {font-size:12px;white-space:nowrap;margin-left:auto}
-#recent li {font-size:13px}
-#recent li:not(:last-child) {padding-bottom:23px}
 #history {margin-top:22px}
 #history h3:not(:first-child) {margin-top:28px;padding-top:24px;border-top:1px solid var(--line)}
 #review>p {margin:14px 0 26px}
@@ -146,12 +144,10 @@ dd {text-align:right;margin:0;overflow-wrap:anywhere;color:var(--text)}
   header {gap:4vw}
   .search span, .search kbd {display:none}
   .panel {padding:19px}
-  .columns {gap:14px}
   #scene {width:90%}
   .banner::before {background:linear-gradient(90deg,#242337 14%,#242337ed 35%,transparent 62%)}
 }
 @media(max-width:760px) {
-  .columns {grid-template-columns:1fr}
   .brand {font-size:18px;gap:8px}
   nav {font-size:13px}
   .intro {padding:22px}
@@ -161,7 +157,7 @@ dd {text-align:right;margin:0;overflow-wrap:anywhere;color:var(--text)}
   header {height:auto;flex-wrap:wrap;gap:10px;padding-top:17px}
   nav {order:3;height:43px;width:100%;gap:28px}
   .search {padding:9px}
-  main,.columns,.pulse {margin-top:14px}
+  main,.focus,.pulse {margin-top:14px}
   .banner {align-items:start;min-height:315px}
   #scene {height:174px;width:610px;right:-20px}
   .banner::before {background:linear-gradient(#242337 44%,transparent 70%)}
@@ -172,7 +168,6 @@ dd {text-align:right;margin:0;overflow-wrap:anywhere;color:var(--text)}
   .panel {padding:17px 15px}
   .timeline li {flex-wrap:wrap;gap:4px}
   .timeline time {width:100%}
-  #recent li:not(:last-child) {padding-bottom:15px}
   .heading {flex-wrap:wrap;gap:6px}
   footer {font-size:11px}
 }

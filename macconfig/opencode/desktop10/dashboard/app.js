@@ -22,7 +22,7 @@ function navigate() {
     if (a.hash === '#'+name) a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
   }
-  $('pulse').hidden = name === 'review';
+  $('pulse').hidden = name !== 'activity';
   window.scrollTo(0,0);
 }
 window.addEventListener('hashchange',navigate);
@@ -40,7 +40,7 @@ function progress() {
   jump.hidden = false;
   jump.disabled = !first;
   jump.textContent = first ? `Next: ${first.dataset.next || first.getAttribute('aria-label')} →`
-                           : 'Nothing needs your attention';
+                           : 'No next steps scheduled';
   jump.onclick = () => {
     const details = first.closest('article').querySelector('details');
     details.open = true;
@@ -49,6 +49,8 @@ function progress() {
   };
 }
 async function initPlan() {
+  if (!checks.length) return progress();
+  $('plan').closest('section').hidden = false;
   const status = $('plan-save');
   for (const box of checks) box.disabled = true;
   let records = {};
@@ -123,14 +125,13 @@ for (const dialog of document.querySelectorAll('dialog')) {
 }
 
 function timeline() {
-  $('recent').replaceChildren();
   $('history').replaceChildren();
   if (!data.activity?.length) {
-    $('recent').textContent = $('history').textContent = data.activity ? 'No work logged yet.' : 'Activity unavailable.';
+    $('history').textContent = data.activity ? 'No work logged yet.' : 'Activity unavailable.';
     return;
   }
   // Some old headings have only a date. Group after converting timestamped
-  // entries to local time, keeping the overview in original log order.
+  // entries to local time.
   const groups = new Map();
   data.activity.forEach(({title,date},i) => {
     const dateLabel = day(date);
@@ -144,7 +145,6 @@ function timeline() {
     stamp.dateTime = date;
     stamp.title = dateLabel;
     row.append(stamp);
-    if (i<5) $('recent').append(row.cloneNode(true));
     if (date.length===10) stamp.remove();
     row.id = 'log-'+i;
     groups.get(dateLabel).append(row);
