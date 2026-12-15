@@ -156,9 +156,12 @@ an unbounded wait. Repeated alerts train the user to ignore them.
 Updating durable memory is normal work, not a permission-requiring action. The
 agent should:
 
-- Remember decisions, commitments, real deadlines, open blockers, lasting
-  preferences and explicit requests. Skip chatter and speculation. Give each
-  fact one home; the dashboard is a short view of what needs attention.
+- Keep the dashboard selective while growing durable knowledge. Use
+  `~/.local/share/opencode/files/memory/` for preferences, profile, current
+  work and project notes. Accumulate dated facts, decisions and reasons,
+  lessons, tried approaches and recurring patterns with sources. Retrieve the
+  relevant note before repeating research or questions. Consolidate weekly;
+  correct stale conclusions and keep useful history after tasks leave STATE.
 - Treat "remember this" as an instruction to persist it now, then confirm the
   file changed.
 - Never say something was remembered unless the write actually happened. Verify

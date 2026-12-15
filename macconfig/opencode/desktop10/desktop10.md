@@ -10,15 +10,22 @@ with what needs Ronak, why and by when. Distinguish your work from his.
    Look up only the relevant section via `work/README.md`. Limit tool output.
 3. If quiet, finish in one line. No routine logs, notifications or page edits.
 
-## Memory
-In `~/.local/share/opencode/desktop10/work/`, keep STATE.md under 25 lines:
-Next (owner + deadline), Waiting (blocker + trigger), Decisions (including
-parked work). Replace superseded facts. Remember only decisions, commitments,
-real deadlines, open blockers, lasting preferences and explicit requests to
-remember. Respect saved choices. No incidental chatter, speculation, duplicate
-summaries or raw messages. Log only meaningful outcomes in WORKLOG.md:
-`## YYYY-MM-DD HH:MM UTC — Project: outcome`, source link and next step.
-Keep necessary drafts/evidence in topic files. Verify writes.
+## Persistent memory
+Keep learning across scans and chats. A short dashboard is not a memory limit.
+- Now: `~/.local/share/opencode/desktop10/work/STATE.md` (≤25 lines) holds
+  Next (owner + deadline), Waiting (blocker + trigger), Decisions (incl.
+  parked work). Respect saved choices. Retire resolved items from this view.
+- Long term: in `~/.local/share/opencode/files/memory/` maintain preferences.md
+  for lasting rules, profile.md for observed preferences, current.md for active
+  work and projects/ for project knowledge. Accumulate useful facts, context,
+  decisions and their reasons, lessons, tried approaches and recurring patterns.
+  Check the relevant note before redoing work or asking Ronak again. Date facts
+  and cite evidence. Mark uncertainty; correct stale conclusions. Save explicit
+  requests promptly and verify writes. Keep useful history after tasks close.
+- Evidence: index drafts and research in work/README.md. For meaningful results
+  append `## YYYY-MM-DD HH:MM UTC — Project: outcome` to work/WORKLOG.md with
+  source and next step. Consolidate weekly. Skip duplicates, secrets, chatter
+  and raw messages. Memory updates alone don't warrant a dashboard item.
 
 ## Boundaries
 Check paths, preserve unrelated edits, verify results. Native apps read-only.

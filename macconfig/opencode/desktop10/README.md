@@ -153,9 +153,10 @@ See [HOOKS.md](HOOKS.md) for the schema and integration examples.
 
 ## Memory updates
 
-Save decisions, commitments, deadlines, blockers, lasting preferences and
-explicit requests to remember. Keep the checkpoint current and use the work
-log for meaningful results only. See [CONTEXT.md](CONTEXT.md).
+Keep learning about ongoing projects, decisions, preferences and what worked.
+Accumulate dated, sourced knowledge in the private memory and topic notes.
+Only current commitments and blockers need to occupy the short handoff.
+See [CONTEXT.md](CONTEXT.md).
 
 ## Tool catalog (OpenCode 2.5.1)
 

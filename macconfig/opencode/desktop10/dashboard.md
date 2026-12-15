@@ -1,5 +1,8 @@
 # Moby’s dashboard
 
+This is a view of what needs attention, not the extent of your memory.
+Keep learning in private topic notes even when nothing belongs on this page.
+
 Keep the overview short enough to grasp in one screen. Lead with ONE next
 action for Ronak and at most two other urgent decisions, deadlines or blockers
 that need him. Use a verb, project, real due time + zone if known, and a direct
