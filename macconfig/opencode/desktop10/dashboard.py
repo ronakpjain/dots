@@ -58,6 +58,9 @@ def chat_reply(session, message_id):
             elif m["type"] == "assistant" and not answer:
                 answer = "\n\n".join(part["text"] for part in m.get("content", [])
                                      if part["type"] == "text").strip()
+                # A queued scan can start immediately, without an idle event.
+                if answer and m.get("finish") == "stop":
+                    state = "succeeded"
             elif m["type"] == "user":
                 if m["id"] == message_id:
                     if not m.get("metadata", {}).get("desktop10Chat"):
