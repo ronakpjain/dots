@@ -286,6 +286,7 @@ link "$DESKTOP10/place-window.py"   "$DESKTOP10_STATE/place-window.py"
 link "$DESKTOP10/context.py"       "$DESKTOP10_STATE/context.py"
 link "$DESKTOP10/review.py"       "$DESKTOP10_STATE/review.py"
 link "$DESKTOP10/hooks.py"        "$DESKTOP10_STATE/hooks.py"
+link "$DESKTOP10/dashboard.py"    "$DESKTOP10_STATE/dashboard.py"
 link "$DESKTOP10/review-nvim.sh"  "$DESKTOP10_STATE/review-nvim.sh"
 link "$DESKTOP10/run-and-close.sh" "$DESKTOP10_STATE/run-and-close.sh"
 
@@ -366,6 +367,14 @@ if [ -s "$DESKTOP10_STATE/session-id" ] && [ -s "$DESKTOP10_STATE/automation-id"
     link "$DESKTOP10/$DESKTOP10_JOB.plist" "$DESKTOP10_PLIST"
     if ! launchctl print "gui/$UID/$DESKTOP10_JOB" >/dev/null 2>&1; then
         launchctl bootstrap "gui/$UID" "$DESKTOP10_PLIST"
+    fi
+    DASHBOARD_JOB="com.ronak.opencode-dashboard"
+    DASHBOARD_PLIST="$HOME_DIR/Library/LaunchAgents/$DASHBOARD_JOB.plist"
+    link "$DESKTOP10/$DASHBOARD_JOB.plist" "$DASHBOARD_PLIST"
+    /opt/homebrew/bin/python3 "$DESKTOP10_STATE/dashboard.py" install ||
+        warn "Could not register dashboard instructions; retry opencode-desktop10 dashboard install"
+    if ! launchctl print "gui/$UID/$DASHBOARD_JOB" >/dev/null 2>&1; then
+        launchctl bootstrap "gui/$UID" "$DASHBOARD_PLIST"
     fi
 fi
 

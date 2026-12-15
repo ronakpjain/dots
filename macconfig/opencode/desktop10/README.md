@@ -8,6 +8,7 @@ window is already open, the job leaves the current desktop alone.
 
 ```sh
 opencode-desktop10 open
+opencode-desktop10 dashboard  # Open the local dashboard in your default browser
 opencode-desktop10 prompt "Look into this"
 opencode-desktop10 status
 opencode-desktop10 pause   # Resume with opencode-desktop10 resume.
@@ -47,6 +48,33 @@ See [CONTEXT.md](CONTEXT.md) for the research and rules.
 
 The `context` helper still exists for automation: it reports sizes, can emit a
 bounded reload brief, and checks that the handoff is healthy.
+
+## Dashboard
+
+Open <http://127.0.0.1:7810/> or run `opencode-desktop10 dashboard`.
+The `com.ronak.opencode-dashboard` LaunchAgent keeps the loopback server
+running across logins. It never opens a browser on startup. The first page
+includes a focus list, searchable history and reviews, hourly inbox counts
+and a status button with schedule and URL watcher details. Focus checkboxes
+stay in this browser. Edit review statuses in the regular queue.
+
+The agent edits **`~/.local/share/opencode/desktop10/dashboard/index.html`**
+directly. It can change the whole layout and the CSS and JS alongside it.
+The server injects a reload check even if the agent replaces the entire page.
+There is no build step. Only simple, single-extension web asset names at the
+top of that directory are served. Keep drafts, secrets and backups elsewhere.
+
+The optional `GET /api/live` returns session and schedule metadata, work-log
+headings, review titles and requests, watcher summaries, and processed hook
+counts by hour. Keep private identifiers out of these summaries. The endpoint
+is read-only; the server never drains queues or runs a scan. Live data is
+requested only while the page is in use.
+
+`setup-mac.sh` links the server and loads the job on a configured Mac.
+`opencode-desktop10 dashboard install` copies missing starter assets from
+`dashboard/` and registers [dashboard.md](dashboard.md) as its own persistent
+session instruction. Rerun it after replacing the session or changing the
+instructions. Existing live files always win over the starter in Git.
 
 ## Working style
 

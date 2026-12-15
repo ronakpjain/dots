@@ -9,6 +9,7 @@ jq=/opt/homebrew/bin/jq
 usage() {
     cat <<'EOF'
 Usage: opencode-desktop10 open|status|pause|resume|review
+       opencode-desktop10 dashboard [url|install]
        opencode-desktop10 prompt "Task for the background session"
        opencode-desktop10 hook emit TOPIC [--data JSON] [--queue inbox|outbox]
        opencode-desktop10 hook drain [--queue inbox|outbox] [--json]
@@ -20,6 +21,15 @@ EOF
 }
 
 case "${1:-}" in
+    dashboard)
+        url=http://127.0.0.1:7810/
+        case "${2:-open}" in
+            open) exec /usr/bin/open "$url" ;;
+            url) echo "$url" ;;
+            install) exec /opt/homebrew/bin/python3 "$state/dashboard.py" install ;;
+            *) usage >&2; exit 2 ;;
+        esac
+        ;;
     open)
         exec "$opencode" "$HOME" --session "$(cat "$state/session-id")"
         ;;
