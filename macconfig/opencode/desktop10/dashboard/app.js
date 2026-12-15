@@ -97,14 +97,15 @@ function timeline() {
     $('recent').textContent = $('history').textContent = data.activity ? 'No work logged yet.' : 'Activity unavailable.';
     return;
   }
-  let group, label;
+  // Some old headings have only a date. Group after converting timestamped
+  // entries to local time, keeping the overview in original log order.
+  const groups = new Map();
   data.activity.forEach(({title,date},i) => {
     const dateLabel = day(date);
-    if (dateLabel !== label) {
-      label = dateLabel;
-      group = document.createElement('ol');
+    if (!groups.has(dateLabel)) {
+      const group = document.createElement('ol');
       group.className = 'timeline';
-      $('history').append(make('h3',label),group);
+      groups.set(dateLabel,group);
     }
     const row = make('li',title);
     const stamp = make('time',date.length>10 ? time(date) : dateLabel.split(',')[0]);
@@ -112,9 +113,11 @@ function timeline() {
     stamp.title = dateLabel;
     row.append(stamp);
     if (i<5) $('recent').append(row.cloneNode(true));
+    if (date.length===10) stamp.remove();
     row.id = 'log-'+i;
-    group.append(row);
+    groups.get(dateLabel).append(row);
   });
+  for (const [label,group] of groups) $('history').append(make('h3',label),group);
 }
 
 function reviews() {
