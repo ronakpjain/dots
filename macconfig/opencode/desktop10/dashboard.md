@@ -7,6 +7,19 @@ comparisons, visualizations or a new section when helpful. No required schema,
 widgets or template. Keep it polished and usable on narrow screens. Skip
 unchanged scans. Do not edit the starter in dots or commit private content.
 
+Keep Activity and Recent activity understandable without opening the work log.
+For every existing and new event, show its project or topic, what happened,
+and the result or next action in plain language. Distinguish drafts from sent
+messages and plans from completed work. Write future work-log headings this
+way too. Keep routine checks secondary to meaningful changes.
+
+Group Activity by project, most recently active project first, newest events
+first within each group. Keep a project filter and an all-projects timeline.
+Make labels searchable alongside event text. Reuse the same labels in Recent
+activity, focus items and reviews where relevant. Let projects evolve with the
+work; use “Unsorted” when the connection is unclear. Preserve these behaviors
+when redesigning the page. The layout is yours to choose.
+
 Make it genuinely beautiful. Use Catppuccin Mocha: #1e1e2e base, #fab387
 peach as the signature color for headings, controls and focus, #cdd6f4 text,
 subdued dividers, and restrained semantic accents. Use the local Hack regular
