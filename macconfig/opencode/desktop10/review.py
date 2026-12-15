@@ -26,7 +26,9 @@ REVIEW = Path(
 INDEX = REVIEW / "INDEX.md"
 ITEMS = REVIEW / "items"
 ARCHIVE = REVIEW / "archive"
-ROW = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|")
+ROW = re.compile(
+    r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|(?:\s*([^|]*?)\s*\|)?"
+)
 STATUS = re.compile(r"\*\*Status:\*\*\s*(.+)")
 ARCHIVE_STATUSES = {"archive", "archived", "queued for deletion", "deleted"}
 
@@ -39,7 +41,7 @@ def entries():
         match = ROW.match(line)
         if not match:
             continue
-        status, date, title, path = match.groups()[:4]
+        status, date, title, path, ask = match.groups()[:5]
         if status.lower() in {"status", "---"}:
             continue
         out.append({
@@ -48,6 +50,7 @@ def entries():
             "date": date.strip(),
             "title": title.strip(),
             "path": path.strip(),
+            "ask": (ask or "").strip(),
         })
     return out
 
@@ -89,7 +92,7 @@ def archive(entry):
             return target
         stamp = dt.datetime.now().strftime("%Y-%m-%d-%H%M%S")
         target = ARCHIVE / f"{source.stem}-{stamp}{source.suffix}"
-    target.write_text(text)
+    _write_atomic(target, text)
     source.unlink()
     return target
 
@@ -126,7 +129,7 @@ def sync():
                 if source.is_file():
                     text = source.read_text()
                     text = STATUS.sub(f"**Status:** {index_status}", text, count=1)
-                    source.write_text(text)
+                    _write_atomic(source, text)
             else:
                 lines[entry["line"]] = set_index_status(lines[entry["line"]], file_status)
                 changed = True
@@ -134,7 +137,7 @@ def sync():
             source = (REVIEW / entry["path"]).resolve()
             if source.is_file():
                 text = f"**Status:** {index_status}\n\n" + source.read_text()
-                source.write_text(text)
+                _write_atomic(source, text)
 
     indexed = {entry["path"] for entry in active}
     orphans = []
@@ -189,19 +192,13 @@ def list_items():
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     command = args.pop(0) if args else "open"
-    # The WatchPaths job fires on this script's own writes, so concurrent
-    # runs overlap; serialize them instead of racing on INDEX.md.
-    lock_path = REVIEW / ".sync.lock"
-    try:
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with lock_path.open("w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            return _main_locked(command, args)
-    finally:
-        try:
-            lock_path.unlink()
-        except OSError:
-            pass
+    # Keep the lock file outside REVIEW so WatchPaths does not re-trigger on
+    # lock creation/removal, and never unlink an active flock file.
+    lock_path = REVIEW.parent / ".review-sync.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _main_locked(command, args)
 
 
 def _main_locked(command, args):
@@ -213,8 +210,9 @@ def _main_locked(command, args):
             list_items()
         return 0
     if command == "sync":
+        quiet = "--quiet" in args
         count, _ = sync()
-        if count == 0:
+        if count == 0 and not quiet:
             print("review: no changes")
         return 0
     raise SystemExit(f"review: unknown command {command!r} (open, list, sync)")

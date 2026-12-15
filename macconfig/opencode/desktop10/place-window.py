@@ -1,3 +1,4 @@
+import datetime as dt
 import fcntl
 import json
 import os
@@ -35,11 +36,21 @@ def browse(command, **args):
         raise RuntimeError(f"Browse {command} returned an invalid response.") from error
 
 
+def write_state(payload):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_name(f".{STATE.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(payload))
+    os.replace(tmp, STATE)
+
+
 def anchor_window_id(anchor):
     if STATE.exists():
-        state = json.loads(STATE.read_text())
-        if state["tab"] == anchor["tab"] and state["window"] == anchor["window"]:
-            return state["native"]
+        try:
+            state = json.loads(STATE.read_text())
+            if state["tab"] == anchor["tab"] and state["window"] == anchor["window"]:
+                return state["native"], True
+        except (OSError, ValueError, KeyError, TypeError):
+            STATE.unlink(missing_ok=True)
 
     for attempt in range(10):
         windows = json.loads(yabai("query", "--windows"))
@@ -52,10 +63,10 @@ def anchor_window_id(anchor):
         ]
         if len(matches) == 1:
             native_id = matches[0]["id"]
-            STATE.write_text(json.dumps({
+            write_state({
                 "tab": anchor["tab"], "window": anchor["window"], "native": native_id,
-            }))
-            return native_id
+            })
+            return native_id, False
         if len(matches) > 1:
             break
         time.sleep(0.05)
@@ -108,8 +119,13 @@ def ensure_window():
                 f"if (location.href !== 'about:blank') throw Error('Expected a blank anchor');"
                 f"document.title = {json.dumps(ANCHOR_TITLE)};"
             ))
-        native_id = anchor_window_id(anchor)
-        verify_desktop(native_id)
+        native_id, from_cache = anchor_window_id(anchor)
+        try:
+            verify_desktop(native_id)
+        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+            if from_cache:
+                STATE.unlink(missing_ok=True)
+            raise
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
         if created:
             browse("tabs", action="close", tab=anchor["tab"])
@@ -175,25 +191,31 @@ def initialize_at_login():
                 wait_for_desktop(previous["index"])
 
 
+def stamp():
+    return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 if __name__ == "__main__":
+    at_login = sys.argv[1:] == ["--at-login"]
     try:
-        at_login = sys.argv[1:] == ["--at-login"]
         if at_login:
-            # Fast path: a healthy anchor needs no waiting and no desktop switch.
+            # Fast path: a healthy anchor needs no waiting, no desktop switch,
+            # and no log output on steady-state 5-minute retries.
             try:
-                with STATE.with_suffix(".lock").open("w") as lock:
+                with STATE.with_suffix(".lock").open("a+") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     anchor = find_anchor()
                     if anchor is not None:
-                        tab = ensure_window()
-                        print(f"Verified Desktop 10 Helium anchor tab: {tab}")
+                        ensure_window()
                         sys.exit(0)
             except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
                 pass  # Fall through to the full login wait below.
             wait_for_login_services()
-        with STATE.with_suffix(".lock").open("w") as lock:
+        with STATE.with_suffix(".lock").open("a+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             tab = initialize_at_login() if at_login else ensure_window()
-        print(f"Verified Desktop 10 Helium anchor tab: {tab}")
+        prefix = f"[{stamp()}] " if at_login else ""
+        print(f"{prefix}Verified Desktop 10 Helium anchor tab: {tab}")
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        sys.exit(f"opencode-desktop10: {error}")
+        prefix = f"[{stamp()}] " if at_login else ""
+        sys.exit(f"{prefix}opencode-desktop10: {error}")

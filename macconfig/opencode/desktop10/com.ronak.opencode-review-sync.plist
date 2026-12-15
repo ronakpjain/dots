@@ -9,6 +9,7 @@
         <string>/opt/homebrew/bin/python3</string>
         <string>/Users/ronak/.local/share/opencode/desktop10/review.py</string>
         <string>sync</string>
+        <string>--quiet</string>
     </array>
     <key>WatchPaths</key>
     <array>

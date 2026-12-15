@@ -73,6 +73,30 @@ def chat_reply(session, message_id):
     return {"state": "unavailable"}
 
 
+def instruction_drift():
+    sid = (STATE / "session-id").read_text().strip()
+    path = f"/api/experimental/session/{sid}/instructions/entries"
+    existing = {e["key"]: e["value"] for e in api("get", path)}
+    drift = []
+    for key, filename in (("desktop10", "desktop10.md"), ("dashboard", "dashboard.md")):
+        if existing.get(key) != (SOURCE / filename).read_text().strip():
+            drift.append(key)
+    return drift
+
+
+def sync_instructions():
+    sid = (STATE / "session-id").read_text().strip()
+    path = f"/api/experimental/session/{sid}/instructions/entries"
+    existing = {e["key"]: e["value"] for e in api("get", path)}
+    updated = []
+    for key, filename in (("desktop10", "desktop10.md"), ("dashboard", "dashboard.md")):
+        value = (SOURCE / filename).read_text().strip()
+        if existing.get(key) != value:
+            api("put", f"{path}/{key}", {"value": value})
+            updated.append(key)
+    return updated
+
+
 def install():
     SITE.mkdir(mode=0o700, exist_ok=True)
     for file in (SOURCE / "dashboard").iterdir():
@@ -82,12 +106,7 @@ def install():
                     out.write(file.read_bytes())
             except FileExistsError:
                 pass
-    sid = (STATE / "session-id").read_text().strip()
-    path = f"/api/experimental/session/{sid}/instructions/entries"
-    instructions = (SOURCE / "dashboard.md").read_text().strip()
-    if not any(e["key"] == "dashboard" and e["value"] == instructions
-               for e in api("get", path)):
-        api("put", path + "/dashboard", {"value": instructions})
+    sync_instructions()
     print(ORIGIN)
 
 
@@ -145,9 +164,8 @@ def watchers():
 
 
 def queue():
-    lines = review.INDEX.read_text().splitlines()
     return [{"status": item["status"], "title": item["title"], "date": item["date"],
-             "ask": lines[item["line"]].split("](", 1)[-1].partition("|")[2].strip(" |")}
+             "ask": item["ask"]}
             for item in review.entries()]
 
 
@@ -201,6 +219,8 @@ def save_choice(key, value):
 
 
 def files():
+    if not SITE.is_dir():
+        return {}
     return {f.name: f for f in SITE.iterdir() if f.suffix in TYPES and not f.is_symlink()
             and re.fullmatch(r"[\w-]+\.\w+", f.name) and f.is_file()}
 
@@ -243,9 +263,20 @@ RELOAD = """<script>(() => {
 })();</script><script src="/_desktop10/chat.js" defer></script>"""
 
 
+class DashboardServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 class Dashboard(BaseHTTPRequestHandler):
     def log_request(self, *args):
         pass
+
+    def send_error(self, *args, **kwargs):
+        try:
+            super().send_error(*args, **kwargs)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_POST(self):
         if self.path not in ("/api/chat", "/api/choices"):
@@ -288,8 +319,8 @@ class Dashboard(BaseHTTPRequestHandler):
     def do_GET(self):
         if (self.headers.get("Host") != f"{HOST}:{PORT}"
                 or self.headers.get("Origin", ORIGIN) != ORIGIN
-                or self.headers.get("Sec-Fetch-Site") == "cross-site"
-                and self.headers.get("Sec-Fetch-Mode") != "navigate"):
+                or (self.headers.get("Sec-Fetch-Site") == "cross-site"
+                    and self.headers.get("Sec-Fetch-Mode") != "navigate")):
             return self.send_error(403)
         path = urlsplit(self.path).path
         reply = re.fullmatch(r"/api/chat/(msg_[a-zA-Z0-9_-]{1,100})", path)
@@ -333,13 +364,24 @@ class Dashboard(BaseHTTPRequestHandler):
                          "style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; "
                          "frame-ancestors 'none'; frame-src 'none'; form-action 'none'; object-src 'none'")
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["install"]:
         install()
+    elif sys.argv[1:] == ["sync-instructions"]:
+        updated = sync_instructions()
+        print("synced: " + (", ".join(updated) if updated else "already up to date"))
+    elif sys.argv[1:] == ["check-instructions"]:
+        drift = instruction_drift()
+        if drift:
+            raise SystemExit("out of sync: " + ", ".join(drift) + " (run: opencode-desktop10 sync)")
+        print("instructions: ok")
     elif sys.argv[1:] == ["serve"]:
-        ThreadingHTTPServer((HOST, PORT), Dashboard).serve_forever()
+        DashboardServer((HOST, PORT), Dashboard).serve_forever()
     else:
-        raise SystemExit("usage: dashboard.py install|serve")
+        raise SystemExit("usage: dashboard.py install|sync-instructions|check-instructions|serve")

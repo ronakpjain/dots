@@ -14,6 +14,8 @@ to the network and never executes commands from event data.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import html
 import json
@@ -21,8 +23,8 @@ import os
 import re
 import sqlite3
 import subprocess
-import time
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -59,6 +61,22 @@ def queue_dir(queue: str) -> Path:
 
 def ensure_dirs(queue: str) -> None:
     queue_dir(queue).mkdir(parents=True, exist_ok=True)
+
+
+def write_json_atomic(path: Path, payload: object, *, indent: int | None = None, sort_keys: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(payload, indent=indent, sort_keys=sort_keys) + "\n")
+    os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def file_lock(name: str):
+    HOOKS.mkdir(parents=True, exist_ok=True)
+    lock_path = HOOKS / name
+    with lock_path.open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def read_data(value: str | None) -> object:
@@ -124,12 +142,17 @@ def prompt_session(summary: str) -> None:
             "delivery": "queue",
         }
     )
-    result = subprocess.run(
-        [OPENCODE, "api", "post", f"/api/session/{session.read_text().strip()}/prompt",
-         "--data", body],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            [OPENCODE, "api", "post", f"/api/session/{session.read_text().strip()}/prompt",
+             "--data", body],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except subprocess.TimeoutExpired:
+        print("hook: event stored, but prompting the session timed out", file=sys.stderr)
+        return
     if result.returncode != 0:
         print(
             "hook: event stored, but prompting the session failed: "
@@ -141,30 +164,57 @@ def prompt_session(summary: str) -> None:
 def drain(args: argparse.Namespace) -> int:
     source = queue_dir(args.queue)
     if not source.is_dir():
+        if args.json:
+            print("[]")
         return 0
-    files = sorted(p for p in source.iterdir() if p.suffix == ".json")
-    if args.limit:
-        files = files[: args.limit]
     processed = HOOKS / "processed" / args.queue
     failed = HOOKS / "failed" / args.queue
     processed.mkdir(parents=True, exist_ok=True)
     events = []
-    for path in files:
-        try:
-            event = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError) as error:
-            failed.mkdir(parents=True, exist_ok=True)
-            os.replace(path, failed / path.name)
-            print(f"hook: moved unreadable {path.name} to failed/: {error}", file=sys.stderr)
-            continue
-        os.replace(path, processed / path.name)
-        events.append(event)
+    with file_lock(f".drain-{args.queue}.lock"):
+        files = sorted(p for p in source.iterdir() if p.suffix == ".json")
+        if args.limit:
+            files = files[: args.limit]
+        for path in files:
+            claimed = processed / path.name
+            try:
+                os.replace(path, claimed)
+            except FileNotFoundError:
+                continue
+            try:
+                event = json.loads(claimed.read_text())
+            except (OSError, json.JSONDecodeError) as error:
+                failed.mkdir(parents=True, exist_ok=True)
+                os.replace(claimed, failed / path.name)
+                print(f"hook: moved unreadable {path.name} to failed/: {error}", file=sys.stderr)
+                continue
+            events.append(event)
 
     if args.json:
         print(json.dumps(events, indent=2, ensure_ascii=False))
     else:
         for event in events:
             print(json.dumps(event, separators=(",", ":"), ensure_ascii=False))
+    return 0
+
+
+def prune_events(args: argparse.Namespace) -> int:
+    days = max(1, args.days)
+    cutoff = time.time() - days * 86400
+    removed = 0
+    for bucket in ("processed", "failed"):
+        for queue in ("inbox", "outbox"):
+            directory = HOOKS / bucket / queue
+            if not directory.is_dir():
+                continue
+            for path in directory.glob("*.json"):
+                try:
+                    if path.stat().st_mtime < cutoff:
+                        path.unlink()
+                        removed += 1
+                except OSError:
+                    continue
+    print(json.dumps({"removed": removed, "days": days}))
     return 0
 
 
@@ -211,10 +261,7 @@ def load_watches() -> dict:
 
 
 def save_watches(watches: dict) -> None:
-    WATCHES.parent.mkdir(parents=True, exist_ok=True)
-    temp = WATCHES.with_suffix(".tmp")
-    temp.write_text(json.dumps(watches, indent=2, sort_keys=True) + "\n")
-    os.replace(temp, WATCHES)
+    write_json_atomic(WATCHES, watches, indent=2, sort_keys=True)
 
 
 def watch_add(args: argparse.Namespace) -> int:
@@ -235,23 +282,24 @@ def watch_add(args: argparse.Namespace) -> int:
         name, value = raw.split(":", 1)
         headers.append([name.strip(), value.strip()])
 
-    watches = load_watches()
-    watches[args.name] = {
-        "url": args.url,
-        "topic": args.topic,
-        "interval": parse_interval(args.interval),
-        "selector": args.selector,
-        "headers": headers,
-        "emit_first": args.emit_first,
-        "hash": None,
-        "etag": None,
-        "last_modified": None,
-        "last_checked": None,
-        "last_status": None,
-        "last_error": None,
-    }
-    save_watches(watches)
-    print(json.dumps(watches[args.name], indent=2))
+    with file_lock(".watches.lock"):
+        watches = load_watches()
+        watches[args.name] = {
+            "url": args.url,
+            "topic": args.topic,
+            "interval": parse_interval(args.interval),
+            "selector": args.selector,
+            "headers": headers,
+            "emit_first": args.emit_first,
+            "hash": None,
+            "etag": None,
+            "last_modified": None,
+            "last_checked": None,
+            "last_status": None,
+            "last_error": None,
+        }
+        save_watches(watches)
+        print(json.dumps(watches[args.name], indent=2))
     if args.run:
         run = argparse.Namespace(name=args.name, due=False, no_prompt=True, json=True)
         return watch_run(run)
@@ -264,11 +312,12 @@ def watch_list(args: argparse.Namespace) -> int:
 
 
 def watch_remove(args: argparse.Namespace) -> int:
-    watches = load_watches()
-    if args.name not in watches:
-        raise SystemExit(f"hook: no watch named {args.name}")
-    del watches[args.name]
-    save_watches(watches)
+    with file_lock(".watches.lock"):
+        watches = load_watches()
+        if args.name not in watches:
+            raise SystemExit(f"hook: no watch named {args.name}")
+        del watches[args.name]
+        save_watches(watches)
     return 0
 
 
@@ -372,33 +421,37 @@ def execute_watch(name: str, watches: dict) -> tuple[bool, str | None]:
 
 
 def watch_run(args: argparse.Namespace) -> int:
-    watches = load_watches()
-    names = [args.name] if getattr(args, "name", None) else sorted(watches)
-    if getattr(args, "due", False):
-        now = datetime.now(timezone.utc)
-        due = []
-        for name in names:
-            last = watches[name].get("last_checked")
-            if not last:
-                due.append(name)
-                continue
-            elapsed = (now - datetime.fromisoformat(last.replace("Z", "+00:00"))).total_seconds()
-            if elapsed >= watches[name]["interval"]:
-                due.append(name)
-        names = due
+    with file_lock(".watches.lock"):
+        watches = load_watches()
+        names = [args.name] if getattr(args, "name", None) else sorted(watches)
+        if getattr(args, "due", False):
+            now = datetime.now(timezone.utc)
+            due = []
+            for name in names:
+                last = watches[name].get("last_checked")
+                if not last:
+                    due.append(name)
+                    continue
+                try:
+                    elapsed = (now - datetime.fromisoformat(last.replace("Z", "+00:00"))).total_seconds()
+                except ValueError:
+                    elapsed = watches[name]["interval"]
+                if elapsed >= watches[name]["interval"]:
+                    due.append(name)
+            names = due
 
-    summary = {"checked": 0, "changed": 0, "errors": 0, "events": []}
-    for name in names:
-        watch = watches.get(name)
-        if watch is None:
-            raise SystemExit(f"hook: no watch named {name}")
-        summary["checked"] += 1
-        changed, event_id = execute_watch(name, watches)
-        if changed:
-            summary["changed"] += 1
-            summary["events"].append(event_id)
-        if watches[name].get("last_error"):
-            summary["errors"] += 1
+        summary = {"checked": 0, "changed": 0, "errors": 0, "events": []}
+        for name in names:
+            watch = watches.get(name)
+            if watch is None:
+                raise SystemExit(f"hook: no watch named {name}")
+            summary["checked"] += 1
+            changed, event_id = execute_watch(name, watches)
+            if changed:
+                summary["changed"] += 1
+                summary["events"].append(event_id)
+            if watches[name].get("last_error"):
+                summary["errors"] += 1
 
     if summary["changed"] and not args.no_prompt:
         prompt_session(f"{summary['changed']} watch change(s)")
@@ -416,34 +469,32 @@ def watch_messages(args: argparse.Namespace) -> int:
             last_rowid = int(json.loads(MESSAGE_STATE.read_text()).get("last_rowid", 0))
         except (OSError, json.JSONDecodeError, ValueError):
             last_rowid = None
-    con = sqlite3.connect(f"file:{MESSAGE_DB}?mode=ro", uri=True)
+    limit = 100
     try:
-        max_rowid = con.execute("SELECT COALESCE(MAX(rowid), 0) FROM message").fetchone()[0]
-        if last_rowid is None:
-            MESSAGE_STATE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = MESSAGE_STATE.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"last_rowid": max_rowid}))
-            os.replace(tmp, MESSAGE_STATE)
-            print(json.dumps({"baselined": max_rowid, "new": 0}))
-            return 0
-        rows = con.execute(
-            "SELECT m.rowid, m.is_from_me, m.date, m.text, h.id, h.service"
-            " FROM message m LEFT JOIN handle h ON h.rowid = m.handle_id"
-            " WHERE m.rowid > ? AND m.associated_message_type = 0"
-            " AND m.text IS NOT NULL AND m.text <> ''"
-            " ORDER BY m.rowid ASC LIMIT 100",
-            (last_rowid,),
-        ).fetchall()
-    finally:
-        con.close()
+        con = sqlite3.connect(f"file:{MESSAGE_DB}?mode=ro", uri=True, timeout=10)
+        try:
+            max_rowid = con.execute("SELECT COALESCE(MAX(rowid), 0) FROM message").fetchone()[0]
+            if last_rowid is None:
+                write_json_atomic(MESSAGE_STATE, {"last_rowid": max_rowid})
+                print(json.dumps({"baselined": max_rowid, "new": 0}))
+                return 0
+            rows = con.execute(
+                "SELECT m.rowid, m.is_from_me, m.date, m.text, h.id, h.service"
+                " FROM message m LEFT JOIN handle h ON h.rowid = m.handle_id"
+                " WHERE m.rowid > ? AND m.associated_message_type = 0"
+                " AND m.text IS NOT NULL AND m.text <> ''"
+                " ORDER BY m.rowid ASC LIMIT ?",
+                (last_rowid, limit),
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error as error:
+        print(f"hook: Messages database error: {error}", file=sys.stderr)
+        return 1
     emitted = 0
-    self_handles = {"+16178401096", "16178401096", "ronak@ronakpjain.com",
-                    "rpjain06@icloud.com", "rpjain06@gmail.com"}
     for rowid, is_from_me, date_ns, text, sender, service in rows:
         if is_from_me:
             continue
-        if sender in self_handles and "Desktop 10 agent" in text:
-            continue  # echo of a text the agent itself sent to Ronak's number
         when = APPLE_EPOCH + timedelta(seconds=date_ns / 1e9) if date_ns else None
         store_event("inbox", "message.received", "messages", {
             "rowid": rowid,
@@ -453,68 +504,12 @@ def watch_messages(args: argparse.Namespace) -> int:
             "text": text[:500],
         })
         emitted += 1
-    new_last = max_rowid
-    MESSAGE_STATE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = MESSAGE_STATE.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"last_rowid": new_last}))
-    os.replace(tmp, MESSAGE_STATE)
+    new_last = rows[-1][0] if len(rows) == limit else max_rowid
+    write_json_atomic(MESSAGE_STATE, {"last_rowid": new_last})
     if emitted and not args.no_prompt:
         prompt_session(f"{emitted} new message(s)")
     print(json.dumps({"checked_from": last_rowid, "new": emitted, "last_rowid": new_last}))
     return 0
-
-
-def watch_messages_stream(args: argparse.Namespace) -> int:
-    last_rowid = 0
-    if MESSAGE_STATE.is_file():
-        try:
-            last_rowid = int(json.loads(MESSAGE_STATE.read_text()).get("last_rowid", 0))
-        except (OSError, json.JSONDecodeError, ValueError):
-            last_rowid = 0
-    self_handles = {"+16178401096", "16178401096", "ronak@ronakpjain.com",
-                    "rpjain06@icloud.com", "rpjain06@gmail.com"}
-    cmd = ["/opt/homebrew/bin/imsg", "watch", "--json"]
-    if last_rowid:
-        cmd += ["--since-rowid", str(last_rowid)]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, bufsize=1)
-    last_prompt = 0.0
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(event, dict) or not isinstance(event.get("id"), int):
-            continue
-        is_new = "type" not in event
-        if is_new and event["id"] > last_rowid:
-            last_rowid = event["id"]
-            MESSAGE_STATE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = MESSAGE_STATE.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"last_rowid": last_rowid}))
-            os.replace(tmp, MESSAGE_STATE)
-        if event.get("is_from_me"):
-            continue
-        text = event.get("text") or ""
-        if event.get("sender") in self_handles and "Desktop 10 agent" in text:
-            continue
-        topic = "message.received" if is_new else f"message.{event['type']}"
-        store_event("inbox", topic, "imsg", {
-            "rowid": event["id"],
-            "chat_id": event.get("chat_id"),
-            "sender": event.get("sender"),
-            "sender_name": event.get("sender_name"),
-            "time": event.get("created_at"),
-            "text": text[:500],
-        })
-        now = time.monotonic()
-        if not args.no_prompt and now - last_prompt > 60:
-            prompt_session("new message(s)")
-            last_prompt = now
-    return proc.wait()
 
 
 def _mail_db() -> Path | None:
@@ -533,28 +528,30 @@ def watch_mail(args: argparse.Namespace) -> int:
             last_rowid = int(json.loads(MAIL_STATE.read_text()).get("last_rowid", 0))
         except (OSError, json.JSONDecodeError, ValueError):
             last_rowid = None
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    limit = 200
     try:
-        max_rowid = con.execute("SELECT COALESCE(MAX(ROWID), 0) FROM messages").fetchone()[0]
-        if last_rowid is None:
-            MAIL_STATE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = MAIL_STATE.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"last_rowid": max_rowid}))
-            os.replace(tmp, MAIL_STATE)
-            print(json.dumps({"baselined": max_rowid, "new": 0}))
-            return 0
-        rows = con.execute(
-            "SELECT m.ROWID, m.date_received, s.subject, a.address, mb.url, m.read, m.deleted"
-            " FROM messages m"
-            " LEFT JOIN addresses a ON a.ROWID = m.sender"
-            " LEFT JOIN subjects s ON s.ROWID = m.subject"
-            " LEFT JOIN mailboxes mb ON mb.ROWID = m.mailbox"
-            " WHERE m.ROWID > ? AND m.deleted = 0"
-            " ORDER BY m.ROWID ASC LIMIT 200",
-            (last_rowid,),
-        ).fetchall()
-    finally:
-        con.close()
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+        try:
+            max_rowid = con.execute("SELECT COALESCE(MAX(ROWID), 0) FROM messages").fetchone()[0]
+            if last_rowid is None:
+                write_json_atomic(MAIL_STATE, {"last_rowid": max_rowid})
+                print(json.dumps({"baselined": max_rowid, "new": 0}))
+                return 0
+            rows = con.execute(
+                "SELECT m.ROWID, m.date_received, s.subject, a.address, mb.url, m.read, m.deleted"
+                " FROM messages m"
+                " LEFT JOIN addresses a ON a.ROWID = m.sender"
+                " LEFT JOIN subjects s ON s.ROWID = m.subject"
+                " LEFT JOIN mailboxes mb ON mb.ROWID = m.mailbox"
+                " WHERE m.ROWID > ? AND m.deleted = 0"
+                " ORDER BY m.ROWID ASC LIMIT ?",
+                (last_rowid, limit),
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error as error:
+        print(f"hook: Mail database error: {error}", file=sys.stderr)
+        return 1
 
     def inboxish(url: str | None) -> bool:
         if not url:
@@ -564,7 +561,7 @@ def watch_mail(args: argparse.Namespace) -> int:
         lowered = url.lower()
         if any(bad in lowered for bad in ("/junk", "/spam", "/trash", "/deleted", "/sent", "/drafts", "/sendlater", "/important")):
             return False
-        if lowered.endswith("/inbox"):
+        if lowered.rstrip("/").endswith("/inbox"):
             return True
         # Gmail in Apple Mail syncs only "[Gmail]/All Mail" (no INBOX mailbox),
         # so allow it or Gmail mail never raises a hook. Sent copies are
@@ -575,24 +572,22 @@ def watch_mail(args: argparse.Namespace) -> int:
     for rowid, received, subject, sender, mailbox, read, deleted in rows:
         if not inboxish(mailbox):
             continue
-        if mailbox and "all%20mail" in mailbox.lower() and (sender or "").lower() in OWN_MAIL_ADDRESSES:
+        if mailbox and "all%20mail" in mailbox.lower() and (sender or "").strip().lower() in OWN_MAIL_ADDRESSES:
             continue
         store_event("inbox", "mail.received", "mail", {
             "rowid": rowid,
             "time": datetime.fromtimestamp(received, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z") if received else None,
-            "subject": subject,
+            "subject": subject[:300] if isinstance(subject, str) else subject,
             "sender": sender,
             "mailbox": mailbox,
             "unread": not bool(read),
         })
         emitted += 1
-    MAIL_STATE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = MAIL_STATE.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"last_rowid": max_rowid}))
-    os.replace(tmp, MAIL_STATE)
+    new_last = rows[-1][0] if len(rows) == limit else max_rowid
+    write_json_atomic(MAIL_STATE, {"last_rowid": new_last})
     if args.prompt and emitted:
         prompt_session(f"{emitted} new email(s)")
-    print(json.dumps({"checked_from": last_rowid, "new": emitted, "last_rowid": max_rowid}))
+    print(json.dumps({"checked_from": last_rowid, "new": emitted, "last_rowid": new_last}))
     return 0
 
 
@@ -617,6 +612,10 @@ def main() -> int:
     list_parser = sub.add_parser("list", help="show queue counts and pending inbox events")
     list_parser.add_argument("--limit", type=int, default=10)
     list_parser.set_defaults(func=list_events)
+
+    prune_parser = sub.add_parser("prune", help="delete processed/failed events older than N days")
+    prune_parser.add_argument("--days", type=int, default=7)
+    prune_parser.set_defaults(func=prune_events)
 
     watch_parser = sub.add_parser("watch", help="poll a URL and emit on change")
     watch_sub = watch_parser.add_subparsers(dest="watch_command", required=True)
@@ -647,10 +646,6 @@ def main() -> int:
     messages_parser = sub.add_parser("messages", help="emit events for new Messages since last check")
     messages_parser.add_argument("--no-prompt", action="store_true")
     messages_parser.set_defaults(func=watch_messages)
-
-    stream_parser = sub.add_parser("messages-watch", help="stream new messages via imsg watch (long-running)")
-    stream_parser.add_argument("--no-prompt", action="store_true")
-    stream_parser.set_defaults(func=watch_messages_stream)
 
     mail_parser = sub.add_parser("mail", help="emit events for new inbox mail since last check")
     mail_parser.add_argument("--all-mailboxes", action="store_true")
