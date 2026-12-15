@@ -16,6 +16,7 @@ import review
 STATE = Path.home() / ".local/share/opencode/desktop10"
 SITE = STATE / "dashboard"
 SOURCE = Path(__file__).resolve().parent
+CHAT = SOURCE / "chat.js"
 HOST, PORT = "127.0.0.1", 7810
 ORIGIN = f"http://{HOST}:{PORT}"
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css",
@@ -172,7 +173,8 @@ def files():
 
 
 def version(site):
-    return ",".join(f"{name}:{f.stat().st_mtime_ns}" for name, f in sorted(site.items()))
+    assets = {**site, "chat": CHAT}
+    return ",".join(f"{name}:{f.stat().st_mtime_ns}" for name, f in sorted(assets.items()))
 
 
 # Injected into any HTML document, so a complete rewrite still hot-reloads.
@@ -182,12 +184,13 @@ RELOAD = """<script>(() => {
     if (document.hidden) return;
     try {
       const response = await fetch('/version');
-      if (response.ok && await response.text() !== version) location.reload();
+      if (response.ok && await response.text() !== version && !document.body.hasAttribute('data-chat-sending'))
+        location.reload();
     } catch {}
   }
   document.addEventListener('visibilitychange', check);
   setInterval(check, 4000);
-})();</script>"""
+})();</script><script src="/_desktop10/chat.js" defer></script>"""
 
 
 class Dashboard(BaseHTTPRequestHandler):
@@ -243,6 +246,8 @@ class Dashboard(BaseHTTPRequestHandler):
             site = files()
             if path == "/api/live":
                 data, mime = live(), "application/json"
+            elif path == "/_desktop10/chat.js":
+                data, mime = CHAT.read_bytes(), TYPES[".js"]
             elif path == "/version":
                 data, mime = version(site).encode(), "text/plain"
             else:
