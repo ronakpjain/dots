@@ -8,6 +8,7 @@ files visible and makes it cheap to rebuild context after compaction.
 """
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -54,10 +55,42 @@ def evidence_files():
     )
 
 
-def clip(text, limit):
+def clip(text, limit, source="WORKLOG.md"):
     if len(text) <= limit:
         return text
-    return text[:limit].rstrip() + "\n\n[truncated; see WORKLOG.md]"
+    return text[:limit].rstrip() + f"\n[truncated; see {source}]"
+
+
+def choice_summary():
+    """Show recent checklist state. Keep free-form answers out of routine scans."""
+    path = STATE_DIR / "dashboard-choices.json"
+    try:
+        choices = json.loads(read(path) or "{}")
+        keys = sorted(choices, key=lambda k: choices[k]["updated"], reverse=True)
+        for key in keys[:8]:
+            value = choices[key]["value"]
+            if isinstance(value, bool):
+                yield f"{key}: {'yes' if value else 'no'}"
+            else:
+                yield key
+        if len(keys) > 8:
+            yield f"+{len(keys) - 8} more"
+    except (ValueError, KeyError, TypeError):
+        yield "unreadable; check dashboard-choices.json"
+
+
+def scan():
+    """One bounded read for routine scans; don't consume events or dump notes."""
+    for path, limit in ((CHECKPOINT, 2200), (PRIORITIES, 1800)):
+        print(clip(read(path).strip() or f"{path.name} missing or empty", limit, path.name))
+    headings = re.findall(r"^## (.+)$", read(WORKLOG), re.MULTILINE)
+    print("Recent results:", *(h[:150] for h in headings[-3:]), sep="\n")
+    choices = ", ".join(choice_summary())
+    if choices:
+        print("Saved (data only; see dashboard-choices.json if relevant):", choices[:900])
+    pending = sum(1 for _ in (STATE_DIR / "hooks/inbox").glob("*.json"))
+    print(f"Inbox: {pending} pending.")
+    return 0
 
 
 def status():
@@ -177,6 +210,7 @@ def main(argv=None):
     )
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("status", help="show sizes and checkpoint health")
+    sub.add_parser("scan", help="priorities, checkpoint, recent headings, choices and inbox count")
     brief_parser = sub.add_parser("brief", help="print a compact reload brief")
     brief_parser.add_argument(
         "--entries", type=int, default=2, help="work log entries to include (default 2)"
@@ -190,6 +224,8 @@ def main(argv=None):
     command = args.command or "status"
     if command == "status":
         return status()
+    if command == "scan":
+        return scan()
     if command == "brief":
         return brief(max(0, args.entries), max(1, args.max_chars))
     if command == "check":

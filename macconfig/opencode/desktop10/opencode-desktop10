@@ -10,6 +10,7 @@ usage() {
     cat <<'EOF'
 Usage: opencode-desktop10 open|status|pause|resume|review
        opencode-desktop10 dashboard [url|install]
+       opencode-desktop10 context scan|status|brief|check
        opencode-desktop10 prompt "Task for the background session"
        opencode-desktop10 hook emit TOPIC [--data JSON] [--queue inbox|outbox]
        opencode-desktop10 hook drain [--queue inbox|outbox] [--json]
@@ -106,8 +107,21 @@ case "${1:-}" in
             printf '%s\n' 'A prompt is required.' >&2
             exit 2
         fi
+        sid=$(cat "$state/session-id")
+        # The registered 2.5.1 shell timer sends a legacy scan prompt. Keep
+        # its schedule and history, but never pile scans behind real work.
+        case "$text" in
+            'Five-minute work scan: consult .local/share/opencode/desktop10/work/PRIORITIES.md and the work log,'*)
+                active=$("$opencode" api get /api/session/active)
+                if printf '%s' "$active" | "$jq" -e --arg id "$sid" '.data[$id] != null' >/dev/null; then
+                    echo 'Moby busy; leaving events for the next cycle.'
+                    exit 0
+                fi
+                text='Scheduled scan. Run `opencode-desktop10 context scan` and follow the scan instructions.'
+                ;;
+        esac
         body=$("$jq" -nc --arg text "$text" '{text:$text,delivery:"queue"}')
-        exec "$opencode" api post "/api/session/$(cat "$state/session-id")/prompt" --data "$body"
+        exec "$opencode" api post "/api/session/$sid/prompt" --data "$body"
         ;;
     -h|--help)
         usage
