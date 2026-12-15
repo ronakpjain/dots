@@ -1,4 +1,4 @@
-# OpenCode on Desktop 10
+# Moby · OpenCode on Desktop 10
 
 `setup-mac.sh` links the `opencode-desktop10` command and its Python helpers.
 If the background session and timer are already registered on this Mac, it also
@@ -70,7 +70,7 @@ counts by hour. Keep private identifiers out of these summaries. The endpoint
 is read-only; the server never drains queues or runs a scan. Live data is
 requested only while the page is in use.
 
-**Chat** in the bottom right sends a message to the same Desktop 10 session
+**Ask Moby** in the bottom right sends a message to the same Desktop 10 session
 as `opencode-desktop10 prompt`. Enter sends; Shift+Enter inserts a line break.
 If the agent is busy, the message waits its turn. Minimize the panel to keep
 working; it indicates when a reply arrives. The draft and last 20 exchanges

@@ -20,7 +20,7 @@ button {background:none;padding:0;border:none}
 button, a, summary {transition:color .15s, background-color .15s}
 :focus-visible {outline:2px solid var(--peach);outline-offset:4px;border-radius:3px}
 svg {fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;width:1.25em;height:1.25em;flex:none}
-header, nav, a.brand, nav a, .search, .status, .cycle, .heading, h2, footer {display:flex;align-items:center}
+header, nav, a.brand, nav a, .search, .status, .heading, h2, footer {display:flex;align-items:center}
 header {height:84px;gap:clamp(28px,6vw,84px);border-bottom:1px solid var(--line)}
 header a, .heading a, footer button {text-decoration:none}
 .brand {gap:13px;font-size:22px;letter-spacing:-.055em;font-weight:700;white-space:nowrap}
@@ -62,7 +62,13 @@ h1 {font-size:clamp(26px,3.2vw,38px)}
 .caret {animation:blink 1.4s steps(1) infinite}
 @keyframes blink {50% {opacity:.2}}
 #date {color:var(--text);font-size:clamp(13px,1.4vw,16px)}
-.cycle {gap:8px;margin-top:24px;color:var(--muted);font-size:13px}
+#jump {display:block;width:fit-content;text-wrap:balance;max-width:min(43vw,410px);margin-top:20px;padding:9px 14px;
+  color:var(--base);background:var(--peach);font-weight:bold;font-size:13px;text-align:left;border-radius:8px}
+#jump:enabled:hover {background:#ffd0ac}
+#jump:disabled {color:var(--green);background:transparent;cursor:default;padding-left:0}
+.priority summary {color:var(--peach)}
+.priority input {border-color:var(--peach)}
+#plan-save:not(:empty) {margin-top:14px}
 .columns {display:grid;grid-template-columns:1.06fr 1fr;gap:20px;margin-top:20px}
 .panel {padding:24px 26px;min-width:0}
 .heading,footer {justify-content:space-between;gap:12px}
@@ -118,7 +124,7 @@ select {font-size:12px;background:var(--panel)}
 #chart {height:72px;gap:clamp(3px,.7vw,10px)}
 #chart button {flex:1;display:flex;align-items:end;border-radius:4px}
 #chart button:hover {background:#fab3870a}
-#chart span {width:100%;min-height:3px;border-radius:3px 3px 0 0;background:var(--peach);opacity:.78}
+#chart span {width:100%;min-height:3px;border-radius:3px 3px 0 0;background:linear-gradient(#89dceb,#657fca);opacity:.86}
 #chart button:hover span,#chart button:focus span {opacity:1}
 .axis {margin-top:9px}
 footer {padding:22px 0 30px}
@@ -157,11 +163,11 @@ dd {text-align:right;margin:0;overflow-wrap:anywhere;color:var(--text)}
   .search {padding:9px}
   main,.columns,.pulse {margin-top:14px}
   .banner {align-items:start;min-height:315px}
-  #scene {height:174px;width:610px;right:-38px}
+  #scene {height:174px;width:610px;right:-20px}
   .banner::before {background:linear-gradient(#242337 44%,transparent 70%)}
   .intro {padding:19px 16px;text-shadow:0 2px 4px #242337}
   .intro h1 {font-size:clamp(20px,6.3vw,28px);margin:10px 0 4px}
-  .cycle {margin-top:8px}
+  #jump {margin-top:12px;max-width:100%;font-size:12px;padding:7px 10px}
   h2 {font-size:16px;gap:7px}
   .panel {padding:17px 15px}
   .timeline li {flex-wrap:wrap;gap:4px}

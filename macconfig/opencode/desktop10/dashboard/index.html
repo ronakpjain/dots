@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#1e1e2e">
-  <title>Desktop 10</title>
-  <link rel="icon" href="/bot.svg">
+  <title>Moby · Desktop 10</title>
+  <link rel="icon" href="/moby.svg">
   <link rel="preload" href="/Hack-Regular.woff2" as="font" crossorigin>
   <link rel="preload" href="/Hack-Bold.woff2" as="font" crossorigin>
   <link rel="stylesheet" href="/style.css">
@@ -14,7 +14,7 @@
 </head>
 <body>
   <header>
-    <a class="brand" href="#overview"><img src="/bot.svg" alt="" width="32">Desktop 10</a>
+    <a class="brand" href="#overview"><img src="/moby.svg" alt="" width="43">Moby</a>
     <nav aria-label="Dashboard">
       <a href="#overview" aria-current="page">Overview</a>
       <a href="#activity">Activity</a>
@@ -31,15 +31,12 @@
         <canvas id="scene" aria-hidden="true" width="360" height="100"></canvas>
         <div class="intro">
           <button class="status" id="status" aria-haspopup="dialog">
-            <i></i><span id="health">Connecting</span>
+            <i></i><span id="health">Connecting</span><span id="next"></span>
             <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
           </button>
           <h1><span id="greeting">Hello</span>, Ronak<span class="caret">_</span></h1>
           <div id="date"></div>
-          <div class="cycle">
-            <svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 15 4M4 12a8 8 0 0 0 15 4"/></svg>
-            <span id="next">Checking schedule…</span>
-          </div>
+          <button id="jump" hidden></button>
         </div>
       </section>
 
@@ -47,7 +44,7 @@
       <div class="columns">
         <section class="panel focus">
           <div class="heading">
-            <h2><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>Today’s focus</h2>
+            <h2><svg viewBox="0 0 24 24"><path d="M3 6l2 2 4-5M3 16l2 2 4-5M13 6h8M13 16h8"/></svg>Your next steps</h2>
             <span id="progress"></span>
           </div>
           <div id="plan">
@@ -64,6 +61,7 @@
               </details>
             </article>
           </div>
+          <small id="plan-save" role="status"></small>
         </section>
         <section class="panel recent">
           <div class="heading">
@@ -102,10 +100,10 @@
       <div class="axis"><span>23h ago</span><span>12h ago</span><span>Now</span></div>
     </section>
   </main>
-  <footer><button id="info">Agent details ↗</button><span id="sync"></span></footer>
+  <footer><button id="info">About Moby ↗</button><span id="sync"></span></footer>
 
   <dialog id="session" aria-labelledby="session-title">
-    <div class="heading"><h2 id="session-title">Agent details</h2><button aria-label="Close">×</button></div>
+    <div class="heading"><h2 id="session-title">Moby · Desktop 10</h2><button aria-label="Close">×</button></div>
     <dl id="metrics"></dl>
     <h3>URL watchers</h3>
     <div id="watchers"></div>

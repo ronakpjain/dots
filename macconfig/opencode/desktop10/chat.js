@@ -20,6 +20,8 @@
       button:disabled {opacity:.46;cursor:default}
       button:enabled:hover {filter:brightness(1.12)}
       svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+      #launch img {width:26px;filter:brightness(.28) saturate(1.6)}
+      header img {width:31px}
       #launch,#send {color:var(--ink);background:var(--peach);font-weight:bold;border-radius:12px}
       #launch {height:44px;padding:0 17px;box-shadow:0 4px 20px #11111b80}
       #launch.unread::after {content:"";width:10px;height:10px;background:#a6e3a1;position:absolute;top:-3px;right:-3px;border:3px solid var(--ink);border-radius:50%}
@@ -52,27 +54,27 @@
       ::selection {background:var(--peach);color:var(--ink)}
     </style>
     <div class="dock">
-      <button id="launch" aria-label="Chat with Desktop 10" aria-controls="panel" aria-expanded="false">
-        <svg viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-6 4V5a2 2 0 0 1 2-2Z"/><path d="M8 9v3m8-3v3"/></svg>
-        <span>Chat</span>
+      <button id="launch" aria-controls="panel" aria-expanded="false">
+        <img src="/moby.svg" alt="">
+        <span>Ask Moby</span>
       </button>
-      <section id="panel" aria-label="Chat with Desktop 10" hidden>
+      <section id="panel" aria-label="Chat with Moby" hidden>
         <header>
-          <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="3"/><path d="M12 7V3H9m0 9v3m6-3v3M1 12v3m22-3v3"/></svg>
-          Desktop 10
+          <img src="/moby.svg" alt="">
+          Moby · Desktop 10
           <button id="close" aria-label="Minimize chat"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
         </header>
         <div id="log" role="log" aria-label="Conversation">
           <div id="intro">
             <h3>What’s on your mind?</h3>
-            Ask your background agent a question or give it a task.
-            <button>What’s next today?</button>
+            Ask me a question or give me a task.
+            <button>What do I need to do next?</button>
             <button>What changed since yesterday?</button>
           </div>
         </div>
         <div id="status" role="status"></div>
         <div id="composer">
-          <textarea rows="1" aria-label="Message Desktop 10" placeholder="Message Desktop 10…" maxlength="4000"></textarea>
+          <textarea rows="1" aria-label="Message Moby" placeholder="Message Moby…" maxlength="4000"></textarea>
           <button id="send" aria-label="Send message" disabled>
             <svg viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
           </button>
@@ -103,7 +105,7 @@
     $('launch').hidden = open;
     $('launch').setAttribute('aria-expanded',String(open));
     $('launch').classList.toggle('unread',!!chat.unread);
-    $('launch').querySelector('span').textContent = chat.unread ? 'New reply' : pending() ? 'Waiting…' : 'Chat';
+    $('launch').querySelector('span').textContent = chat.unread ? 'New reply' : pending() ? 'Waiting…' : 'Ask Moby';
     if (open) {
       compose();
       $('log').scrollTop = $('log').scrollHeight;

@@ -33,18 +33,50 @@ function progress() {
   const done = checks.filter(box => box.checked).length;
   $('progress').hidden = !checks.length;
   $('progress').textContent = `${done}/${checks.length} done`;
-  $('progress').style.setProperty('--done', `${100*done/checks.length}%`);
-}
-for (const box of checks) {
-  const key = 'focus:'+box.id;
-  box.checked = localStorage.getItem(key) === 'done';
-  box.onchange = () => {
-    if (box.checked) localStorage.setItem(key,'done');
-    else localStorage.removeItem(key);
-    progress();
+  $('progress').style.setProperty('--done', `${100*done/(checks.length || 1)}%`);
+  const first = checks.find(box => !box.checked);
+  for (const box of checks) box.closest('article').classList.toggle('priority',box===first);
+  const jump = $('jump');
+  jump.hidden = false;
+  jump.disabled = !first;
+  jump.textContent = first ? `Next: ${first.dataset.next || first.getAttribute('aria-label')} →`
+                           : 'Nothing needs your attention';
+  jump.onclick = () => {
+    const details = first.closest('article').querySelector('details');
+    details.open = true;
+    details.querySelector('summary').focus({preventScroll:true});
+    details.scrollIntoView({block:'center'});
   };
 }
-progress();
+async function initPlan() {
+  const status = $('plan-save');
+  for (const box of checks) box.disabled = true;
+  let records = {};
+  try { records = await window.desktop10.load(); }
+  catch { status.textContent = 'Could not load saved progress.'; }
+  for (const box of checks) {
+    const key = 'focus:'+box.id;
+    box.checked = records[key]?.value ?? (localStorage.getItem(key) === 'done');
+    box.disabled = false;
+    box.onchange = async () => {
+      box.disabled = true;
+      status.textContent = 'Saving…';
+      try {
+        await window.desktop10.save(key,box.checked);
+        localStorage.removeItem(key);
+        status.textContent = 'Saved';
+      } catch {
+        box.checked = !box.checked;
+        status.textContent = 'Not saved. Try again.';
+      } finally {
+        box.disabled = false;
+        progress();
+      }
+    };
+  }
+  progress();
+}
+initPlan();
 
 function tick() {
   const now = new Date();
@@ -57,11 +89,11 @@ function tick() {
   const late = active && due < -60;
   const failed = a?.lastOutcome === 'failed';
   $('status').toggleAttribute('data-warn', !active || late || failed);
-  $('health').textContent = !online ? 'Disconnected' : !a ? 'Agent unavailable'
+  $('health').textContent = !online ? 'Disconnected' : !a ? 'Moby unavailable'
     : !active ? `Schedule ${a.status}` : late ? 'Check overdue' : failed ? 'Last check failed'
-    : a.busy ? 'Agent working' : 'Agent online';
-  $('next').textContent = !active ? 'View agent details' : late ? 'Waiting for schedule'
-    : due > 0 ? `Next check in ${Math.floor(due/60)}:${String(due%60).padStart(2,'0')}` : 'Check due now';
+    : a.busy ? 'Moby working' : 'Moby online';
+  $('next').textContent = !active || late ? '' : due > 0
+    ? `· Check in ${Math.floor(due/60)}:${String(due%60).padStart(2,'0')}` : '· Check due now';
   $('sync').textContent = synced ? `${online ? 'Synced' : 'Last synced'} at ${time(synced)}` : '';
 }
 setInterval(tick,1000);
