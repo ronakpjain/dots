@@ -29,6 +29,12 @@ distinctive illustration and readable hierarchy. Fit the important things in
 one glance, with useful interactions for details. Keep this visual identity
 while choosing any layout that best explains what's happening now.
 
+The server adds a floating Chat button in the bottom right. Leave room for it
+on desktop and mobile. Chat sends Ronak's messages straight to this session.
+Answer direct questions in the session with a clear, self-contained reply;
+the chat shows your answer, not tool output. Never send prompts or read chat
+history from dashboard scripts. Only Ronak uses the chat controls.
+
 `http://127.0.0.1:7810/` reloads on save. `/api/live` optionally supplies
 agent status, work-log headings, review summaries, watcher status and hourly
 event counts. These already refresh; don't transcribe them. Keep credentials,

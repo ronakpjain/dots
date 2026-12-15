@@ -70,6 +70,18 @@ counts by hour. Keep private identifiers out of these summaries. The endpoint
 is read-only; the server never drains queues or runs a scan. Live data is
 requested only while the page is in use.
 
+**Chat** in the bottom right sends a message to the same Desktop 10 session
+as `opencode-desktop10 prompt`. Enter sends; Shift+Enter inserts a line break.
+If the agent is busy, the message waits its turn. Minimize the panel to keep
+working; it indicates when a reply arrives. The draft and last 20 exchanges
+survive page reloads in this tab. OpenCode retains the session transcript.
+
+The server injects `chat.js` from beside `dashboard.py`, independently of
+the agent-edited files. `POST /api/chat` accepts only text for the configured
+session. `GET /api/chat/<message-id>` returns a dashboard turn's status and
+assistant text. Both require same-origin dashboard requests. The live page
+is trusted local code: never embed untrusted scripts or raw HTML from feeds.
+
 `setup-mac.sh` links the server and loads the job on a configured Mac.
 `opencode-desktop10 dashboard install` copies missing starter assets from
 `dashboard/` and registers [dashboard.md](dashboard.md) as its own persistent
