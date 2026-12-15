@@ -2,7 +2,6 @@
 
 import datetime as dt
 import json
-import os
 import re
 import subprocess
 import sys
@@ -10,7 +9,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import review
 
@@ -24,13 +23,48 @@ TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css",
          ".woff2": "font/woff2"}
 
 
-def api(method, path, body=None):
+def api(method, path, body=None, *, page=False):
     args = ["/opt/homebrew/bin/opencode", "api", method, path]
     if body is not None:
         args.extend(["--data", json.dumps(body)])
     result = subprocess.check_output(args, cwd=Path.home(), timeout=5)
     if result:
-        return json.loads(result)["data"]
+        response = json.loads(result)
+        return response if page else response["data"]
+
+
+def chat_reply(session, message_id):
+    """Return only the dashboard turn's public answer, never the whole session."""
+    if any(m["id"] == message_id for m in api("get", session + "/inbox")):
+        return {"state": "queued"}
+
+    # The session is shared with scans. Walk backwards, resetting at every
+    # turn boundary so a later scan can never become the reply to this prompt.
+    cursor = None
+    answer = ""
+    state = "working"
+    for _ in range(6):
+        query = {"limit": 32}
+        if cursor:
+            query["cursor"] = cursor
+        page = api("get", session + "/message?" + urlencode(query), page=True)
+        for m in page["data"]:
+            if m["type"] == "idle":
+                state = m["outcome"]
+                answer = ""
+            elif m["type"] == "assistant" and not answer:
+                answer = "\n\n".join(part["text"] for part in m.get("content", [])
+                                     if part["type"] == "text").strip()
+            elif m["type"] == "user":
+                if m["id"] == message_id:
+                    if not m.get("metadata", {}).get("desktop10Chat"):
+                        return {"state": "unavailable"}
+                    return {"state": state, "answer": answer}
+                state, answer = "interrupted", ""
+        cursor = page.get("cursor", {}).get("next")
+        if not cursor:
+            break
+    return {"state": "unavailable"}
 
 
 def install():
@@ -160,6 +194,41 @@ class Dashboard(BaseHTTPRequestHandler):
     def log_request(self, *args):
         pass
 
+    def chat(self, message_id=None):
+        if (self.headers.get("Host") != f"{HOST}:{PORT}"
+                or self.headers.get("Sec-Fetch-Site") != "same-origin"
+                or self.headers.get("X-Desktop10") != "chat"
+                or (not message_id and self.headers.get("Origin") != ORIGIN)):
+            return self.send_error(403)
+        try:
+            session = "/api/session/" + (STATE / "session-id").read_text().strip()
+            if message_id:
+                result = chat_reply(session, message_id)
+            else:
+                if self.headers.get_content_type() != "application/json":
+                    return self.send_error(415)
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 24576:
+                    return self.send_error(413)
+                body = json.loads(self.rfile.read(size))
+                text = body.get("text") if isinstance(body, dict) else None
+                if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+                    return self.send_error(400)
+                prompt = api("post", session + "/prompt", {
+                    "text": text.strip(), "delivery": "queue", "metadata": {"desktop10Chat": True}
+                })
+                result = {"id": prompt["id"], "state": "queued"}
+        except (OSError, KeyError, TypeError, subprocess.SubprocessError):
+            return self.send_error(503)
+        except ValueError:
+            return self.send_error(400)
+        self.respond(json.dumps(result).encode(), "application/json")
+
+    def do_POST(self):
+        if self.path != "/api/chat":
+            return self.send_error(404)
+        self.chat()
+
     def do_GET(self):
         if (self.headers.get("Host") != f"{HOST}:{PORT}"
                 or self.headers.get("Origin", ORIGIN) != ORIGIN
@@ -167,6 +236,9 @@ class Dashboard(BaseHTTPRequestHandler):
                 and self.headers.get("Sec-Fetch-Mode") != "navigate"):
             return self.send_error(403)
         path = urlsplit(self.path).path
+        reply = re.fullmatch(r"/api/chat/(msg_[a-zA-Z0-9_-]{1,100})", path)
+        if reply:
+            return self.chat(reply[1])
         try:
             site = files()
             if path == "/api/live":
@@ -183,6 +255,9 @@ class Dashboard(BaseHTTPRequestHandler):
                     data += (RELOAD % json.dumps(stamp)).encode()
         except OSError:
             return self.send_error(503)
+        self.respond(data, mime)
+
+    def respond(self, data, mime):
         self.send_response(200)
         self.send_header("Content-Type", mime + ("; charset=utf-8" if mime.startswith("text/") else ""))
         self.send_header("Content-Length", str(len(data)))
