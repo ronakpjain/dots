@@ -148,15 +148,17 @@ texts are off (revoked 2026-12-10); see the notification policy.
 
 `opencode-desktop10 hook mail` reads Mail's Envelope Index directly
 (`~/Library/Mail/V*/MailData/Envelope Index`, read-only) and emits
-`mail.received` events for new **INBOX** messages since the last check
+`mail.received` events for new **INBOX** (and Gmail All Mail) messages since the last check
 (cursor in `work/mail-watch-state.json`): rowid, received time, subject,
-sender, mailbox URL, unread flag. Junk/Spam/Trash/Sent/Drafts/All Mail are
+sender, mailbox URL, unread flag. Junk/Spam/Trash/Sent/Drafts/Important are
 skipped so the same message doesn't arrive twice; `--all-mailboxes` disables
-that filter. Note the consequence: a message that a server-side rule filters
-*out* of INBOX (into a label only, or into Important without an INBOX copy) will
-never raise a hook. Apple Mail here has two INBOX folders (iCloud and Gmail), and
-the Tesla thread lands in the iCloud INBOX, so it is covered — but anything
-auto-filed by a rule is invisible to the poll and would need a manual search.
+that filter. Apple Mail here has an INBOX for iCloud and one for the Purdue
+Exchange account, but the Gmail account syncs only `[Gmail]/All Mail` (no INBOX
+mailbox). That folder is therefore included, with messages whose sender is one
+of Ronak's own addresses (`OWN_MAIL_ADDRESSES`) skipped so sent copies don't
+show up as received mail. Messages that a server-side rule files into Gmail
+*Important without leaving a copy in All Mail* would still be invisible; a
+manual search covers those.
 First run baselines. Email is high-volume, so this does **not**
 wake the session unless `--prompt` is passed; scans drain the events.
 OpenCode automation **Desktop 10 · Mail hook**

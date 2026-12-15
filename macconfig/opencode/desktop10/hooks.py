@@ -44,6 +44,12 @@ WATCHES = HOOKS / "watches.json"
 MESSAGE_DB = Path.home() / "Library/Messages/chat.db"
 MESSAGE_STATE = STATE / "work" / "message-watch-state.json"
 MAIL_STATE = STATE / "work" / "mail-watch-state.json"
+OWN_MAIL_ADDRESSES = {
+    "ronak@ronakpjain.com",
+    "rpjain06@gmail.com",
+    "rpjain06@icloud.com",
+    "jain717@purdue.edu",
+}
 APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=timezone.utc)
 
 
@@ -556,13 +562,20 @@ def watch_mail(args: argparse.Namespace) -> int:
         if args.all_mailboxes:
             return True
         lowered = url.lower()
-        if any(bad in lowered for bad in ("/junk", "/spam", "/trash", "/deleted", "/sent", "/drafts", "/sendlater", "all%20mail", "/important")):
+        if any(bad in lowered for bad in ("/junk", "/spam", "/trash", "/deleted", "/sent", "/drafts", "/sendlater", "/important")):
             return False
-        return lowered.endswith("/inbox")
+        if lowered.endswith("/inbox"):
+            return True
+        # Gmail in Apple Mail syncs only "[Gmail]/All Mail" (no INBOX mailbox),
+        # so allow it or Gmail mail never raises a hook. Sent copies are
+        # filtered out below by sender.
+        return "%5bgmail%5d/all%20mail" in lowered
 
     emitted = 0
     for rowid, received, subject, sender, mailbox, read, deleted in rows:
         if not inboxish(mailbox):
+            continue
+        if mailbox and "all%20mail" in mailbox.lower() and (sender or "").lower() in OWN_MAIL_ADDRESSES:
             continue
         store_event("inbox", "mail.received", "mail", {
             "rowid": rowid,
