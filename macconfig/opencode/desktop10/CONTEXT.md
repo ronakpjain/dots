@@ -88,10 +88,12 @@ anything safe that does not depend on the answer.
    topic index in `work/README.md` only for details relevant to this task.
 2. **Keep one checkpoint.** Update `STATE.md` in place when something changes.
    Use Next (owner, action, deadline), Waiting (blocker, trigger) and Decisions
-   (including parked work). Stay within 25 lines; replace superseded facts.
+   (including parked work). Stay within 25 lines and 2,200 chars; replace
+   superseded facts.
 3. **Log only meaningful results.** Put results and next steps in
    `WORKLOG.md` with source links. Do not log routine checks or duplicate the
-   checkpoint.
+   checkpoint. Archive old bodies to `WORKLOG-archive-through-YYYY-MM-DD.md`
+   when `WORKLOG.md` passes ~800 lines.
 4. **Keep evidence cold.** Long page dumps, command transcripts, and drafts go
    in separate files; the work log links them. This mirrors tool-result
    pruning: the hot context should contain the conclusion, not the raw output.
@@ -176,7 +178,7 @@ agent should:
 ## Commands
 
 ```sh
-opencode-desktop10 context status          # sizes, line count, latest entry
+opencode-desktop10 context status          # sizes, line/char caps, memory caps, latest entry
 opencode-desktop10 context scan            # routine handoff, no side effects
 opencode-desktop10 context brief           # compact reload block
 opencode-desktop10 context brief --entries 3

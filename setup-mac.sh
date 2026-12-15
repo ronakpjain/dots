@@ -288,7 +288,6 @@ link "$DESKTOP10/review.py"       "$DESKTOP10_STATE/review.py"
 link "$DESKTOP10/hooks.py"        "$DESKTOP10_STATE/hooks.py"
 link "$DESKTOP10/dashboard.py"    "$DESKTOP10_STATE/dashboard.py"
 link "$DESKTOP10/review-nvim.sh"  "$DESKTOP10_STATE/review-nvim.sh"
-link "$DESKTOP10/run-and-close.sh" "$DESKTOP10_STATE/run-and-close.sh"
 
 # Native Mail access for OpenCode (read-only MCP)
 if ! command_exists apple-mail-mcp; then
@@ -389,9 +388,8 @@ if [ -d "$REVIEW_DIR" ]; then
     fi
 fi
 
-# Incoming messages are polled every 5 minutes via the "Desktop 10 · Message
-# hook" automation (opencode-desktop10 hook messages). The optional
-# messages-watch imsg stream is not installed by default.
+# Incoming messages and mail are polled every 5 minutes via the
+# "Desktop 10 · 5-minute cycle" automation (`opencode-desktop10 cycle`).
 
 # ═══════════════════════════════════════════════════════
 #  6. MACOS DEFAULTS (optional rice tweaks)

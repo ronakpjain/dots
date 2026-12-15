@@ -23,6 +23,7 @@ opencode-desktop10 hook emit note.added --data @- --no-prompt   # stdin
 opencode-desktop10 hook drain                 # inbox, JSONL, claimed
 opencode-desktop10 hook drain --queue outbox --json
 opencode-desktop10 hook list
+opencode-desktop10 hook prune [--days 7]
 ```
 
 Topics must match `[a-z0-9][a-z0-9._-]{0,63}`. `--data` accepts a JSON string,
@@ -140,10 +141,8 @@ incoming messages since the last check (cursor in
 `work/message-watch-state.json`) and emits `message.received` events with
 sender, service, time, and a text snippet. First run baselines to the current
 max rowid without emitting history. The shared five-minute cycle polls with
-`hook messages --no-prompt`. An optional
-`hook messages-watch` streams near-real-time via `imsg watch --json`
-(no longer installed by setup-mac.sh). Outgoing
-texts are off (revoked 2026-12-10); see the notification policy.
+`hook messages --no-prompt`. Outgoing texts are off (revoked 2026-12-10); see
+the notification policy.
 
 ## Incoming email
 
@@ -165,8 +164,10 @@ wake the session unless `--prompt` is passed; scans drain the events.
 
 ## Shared cycle
 
-**Desktop 10 · 5-minute cycle** polls messages and mail every five minutes.
-It requests a scan every 15 minutes or sooner when events are pending.
-The CLI recognizes the installed timer's legacy prompt, skips it while Moby
-is busy and substitutes the short scan handoff otherwise. Unclaimed events
-remain on disk for the next poll. Direct prompts and chat still queue.
+**Desktop 10 · 5-minute cycle** polls messages and mail every five minutes and
+requests a scan every 15 minutes or sooner when `hooks/inbox/*.json` events are
+pending. `opencode-desktop10 cycle` encapsulates this loop cleanly; for the
+existing 2.5.1 shell timer, `opencode-desktop10 prompt` also intercepts the
+legacy scan prompt, defers while Moby is busy (resetting `scan-stamp` so the
+next 5-minute tick retries), prunes processed/failed hooks older than 7 days,
+and substitutes the short scan handoff. Direct prompts and chat still queue.

@@ -11,6 +11,8 @@ opencode-desktop10 open
 opencode-desktop10 dashboard  # Open the local dashboard in your default browser
 opencode-desktop10 prompt "Look into this"
 opencode-desktop10 status
+opencode-desktop10 doctor     # Verify MCPs, context, LaunchAgents, dashboard and instructions
+opencode-desktop10 sync       # Sync desktop10.md and dashboard.md to the live session
 opencode-desktop10 context scan  # Preview the handoff without claiming events
 opencode-desktop10 pause   # Resume with opencode-desktop10 resume.
 opencode-desktop10 review  # Open INDEX.md; window closes when nvim exits (alt-n)
@@ -27,9 +29,9 @@ watches the review folder and reads the `**Status:**` fields you edit:
 
 Other statuses are reflected back into `INDEX.md`.
 
-Internal commands used by automation and hooks—`place-window`, `context`,
-`compact`, `doctor`, and `review sync`—remain available but are not part of the
-normal workflow.
+Internal commands used by automation and hooks—`cycle`, `place-window`,
+`context`, `compact`, `hook prune`, and `review sync`—remain available but are
+not part of the normal workflow.
 
 ## Context management
 
@@ -89,9 +91,10 @@ Only controls wired to this API share state with the agent.
 
 `setup-mac.sh` links the server and loads the job on a configured Mac.
 `opencode-desktop10 dashboard install` copies missing starter assets from
-`dashboard/` and registers [dashboard.md](dashboard.md) as its own persistent
-session instruction. Rerun it after replacing the session or changing the
-instructions. Existing live files always win over the starter in Git.
+`dashboard/` and syncs both [desktop10.md](desktop10.md) and
+[dashboard.md](dashboard.md) into the persistent session instructions (or run
+`opencode-desktop10 sync` after editing either instruction file). Existing live
+files always win over the starter in Git.
 
 ## Working style
 
@@ -172,34 +175,3 @@ This setup expects ten macOS desktops, yabai, and a paired Helium Browse MCP
 browser (`helium-hera` on this Mac). The OpenCode session and timer are stored
 by OpenCode. Their local IDs, the window cache, work notes, and login log live
 in `~/.local/share/opencode/desktop10/`, outside this repository.
-
-## Site-visit reports (`ronfire-visits-report`)
-
-Reports human visits to ronakpjain.com by reusing the VPS's own classifier:
-it runs `ronfire-visitors --archive` (idempotent, dedupes by ip+start) over ssh,
-pulls `~/ronfire-ingress/logs/visits.jsonl`, and notifies about records it hasn't
-seen. State: `~/.local/share/opencode/desktop10/work/ronfire-visits-seen.json`.
-Digest history: `~/.local/share/opencode/files/docs/ronfire-visits-log.md`.
-
-```sh
-ronfire-visits-report            # notify only when there are new human visits
-ronfire-visits-report --always   # notify even when quiet (daily summary)
-ronfire-visits-report --json     # dry run, prints the digest, changes nothing
-ronfire-visits-report --days 1   # look-back window for the archiver
-```
-
-### Globe TUI
-
-`ronfire-visits-map` opens `~/bin/ronfire-map` on `ronak-vps` over ssh:
-a braille globe of all sessions in the log window, clickable clusters that
-expand into pins, clickable visit list/details, `Human` / `Not human` /
-`All` filters, and a `last updated` source timestamp in the local timezone
-(auto-detected and forwarded by the wrapper; `u` refreshes).
-`--filter human` starts filtered; `--archive
-~/ronfire-ingress/logs/visits.jsonl` shows the curated archive; `--snapshot`
-prints one plain-text frame without a tty.
-
-Automations: **Ronfire · visits** (`15 */3 * * *`) and **Ronfire · visits daily**
-(`0 9 * * *`, uses `--always`). A visit counts as "engaged" when it spent at least
-a minute on site; datacenter PTRs are excluded from engaged counts. Reverse DNS
-annotation comes from the archiver's cached `--ptr` data on the VPS.
