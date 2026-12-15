@@ -23,10 +23,20 @@ STATE_DIR = Path(
 WORK_DIR = Path(
     os.environ.get("OPENCODE_DESKTOP10_WORK", STATE_DIR / "work")
 )
+MEMORY_DIR = Path(
+    os.environ.get("OPENCODE_MEMORY_DIR", Path.home() / ".local/share/opencode/files/memory")
+)
 PRIORITIES = WORK_DIR / "PRIORITIES.md"
 CHECKPOINT = WORK_DIR / "STATE.md"
 WORKLOG = WORK_DIR / "WORKLOG.md"
 STATE_LINE_LIMIT = 25
+STATE_CHAR_LIMIT = 2200
+WORKLOG_LINE_LIMIT = 800
+MEMORY_CAPS = (
+    ("preferences.md", 4000),
+    ("profile.md", 3500),
+    ("current.md", 3500),
+)
 
 
 def read(path):
@@ -49,10 +59,24 @@ def worklog_sections(text):
 def evidence_files():
     if not WORK_DIR.is_dir():
         return []
-    known = {PRIORITIES.name, CHECKPOINT.name, WORKLOG.name}
+    known = {PRIORITIES.name, CHECKPOINT.name, WORKLOG.name, "README.md"}
     return sorted(
-        path for path in WORK_DIR.glob("*.md") if path.name not in known
+        path
+        for path in WORK_DIR.glob("*.md")
+        if path.name not in known and not path.name.startswith("WORKLOG-archive-")
     )
+
+
+def open_review_count():
+    text = read(STATE_DIR / "review/INDEX.md")
+    return len(re.findall(r"^\|\s*open\s*\|", text, re.IGNORECASE | re.MULTILINE))
+
+
+def failed_hook_count():
+    failed = STATE_DIR / "hooks/failed"
+    if not failed.is_dir():
+        return 0
+    return sum(1 for _ in failed.glob("*/*.json"))
 
 
 def clip(text, limit, source="WORKLOG.md"):
@@ -66,30 +90,46 @@ def choice_summary():
     path = STATE_DIR / "dashboard-choices.json"
     try:
         choices = json.loads(read(path) or "{}")
-        keys = sorted(choices, key=lambda k: choices[k]["updated"], reverse=True)
+        keys = sorted(choices, key=lambda k: choices[k].get("updated", ""), reverse=True)
         for key in keys[:8]:
-            value = choices[key]["value"]
+            value = choices[key].get("value")
             if isinstance(value, bool):
                 yield f"{key}: {'yes' if value else 'no'}"
             else:
                 yield key
         if len(keys) > 8:
             yield f"+{len(keys) - 8} more"
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         yield "unreadable; check dashboard-choices.json"
 
 
 def scan():
     """One bounded read for routine scans; don't consume events or dump notes."""
-    for path, limit in ((CHECKPOINT, 2200), (PRIORITIES, 1800)):
-        print(clip(read(path).strip() or f"{path.name} missing or empty", limit, path.name))
-    headings = re.findall(r"^## (.+)$", read(WORKLOG), re.MULTILINE)
-    print("Recent results:", *(h[:150] for h in headings[-3:]), sep="\n")
+    blocks = []
+    for path, limit in ((CHECKPOINT, STATE_CHAR_LIMIT), (PRIORITIES, 1800)):
+        blocks.append(clip(read(path).strip() or f"{path.name} missing or empty", limit, path.name))
+    print("\n\n".join(blocks))
+    worklog = read(WORKLOG)
+    headings = re.findall(r"^## (.+)$", worklog, re.MULTILINE)
+    if headings:
+        print("\nRecent results:", *(h[:150] for h in headings[-3:]), sep="\n")
+    else:
+        print("\nRecent results: none")
     choices = ", ".join(choice_summary())
     if choices:
         print("Saved (data only; see dashboard-choices.json if relevant):", choices[:900])
     pending = sum(1 for _ in (STATE_DIR / "hooks/inbox").glob("*.json"))
-    print(f"Inbox: {pending} pending.")
+    status_parts = [f"Inbox: {pending} pending"]
+    open_reviews = open_review_count()
+    if open_reviews:
+        status_parts.append(f"Review: {open_reviews} open")
+    failed_hooks = failed_hook_count()
+    if failed_hooks:
+        status_parts.append(f"Failed hooks: {failed_hooks}")
+    print(" | ".join(status_parts) + ".")
+    worklog_lines = len(worklog.splitlines())
+    if worklog_lines > WORKLOG_LINE_LIMIT:
+        print(f"Note: WORKLOG.md is {worklog_lines} lines (soft cap {WORKLOG_LINE_LIMIT}); archive old bodies.")
     return 0
 
 
@@ -111,11 +151,31 @@ def status():
         print(f"{label:<15} {state:<18} ~{approx_tokens(text):,} tokens")
 
     lines = len(checkpoint.splitlines())
+    worklog_lines = len(worklog.splitlines())
     print(f"{'STATE lines':<15} {lines}/{STATE_LINE_LIMIT}")
+    print(f"{'STATE chars':<15} {len(checkpoint):,}/{STATE_CHAR_LIMIT:,}")
+    print(f"{'Work log lines':<15} {worklog_lines}/{WORKLOG_LINE_LIMIT}")
     print(f"{'Work log entries':<15} {len(sections)}")
     if sections:
         print(f"{'Latest entry':<15} {sections[-1].splitlines()[0].lstrip('# ')}")
+    pending = sum(1 for _ in (STATE_DIR / "hooks/inbox").glob("*.json"))
+    print(f"{'Pending inbox':<15} {pending}")
+    failed_hooks = failed_hook_count()
+    if failed_hooks:
+        print(f"{'Failed hooks':<15} {failed_hooks}")
+    print(f"{'Open reviews':<15} {open_review_count()}")
 
+    if MEMORY_DIR.is_dir():
+        print()
+        print(f"Long-term memory: {MEMORY_DIR}")
+        for name, cap in MEMORY_CAPS:
+            path = MEMORY_DIR / name
+            text = read(path)
+            pct = int(round(100 * len(text) / cap)) if path.exists() else 0
+            state = "missing" if not path.exists() else f"{len(text):,}/{cap:,} chars ({pct}%)"
+            print(f"  {name:<15} {state}")
+
+    print()
     if evidence:
         size = sum(path.stat().st_size for path in evidence)
         print(f"{'Evidence':<15} {len(evidence)} files, {size:,} bytes")
@@ -129,12 +189,24 @@ def status():
         warnings.append("PRIORITIES.md is missing")
     if not CHECKPOINT.exists():
         warnings.append("STATE.md is missing")
-    elif lines > STATE_LINE_LIMIT:
-        warnings.append(f"STATE.md is {lines} lines; keep it under {STATE_LINE_LIMIT}")
+    else:
+        if lines > STATE_LINE_LIMIT:
+            warnings.append(f"STATE.md is {lines} lines; keep it under {STATE_LINE_LIMIT}")
+        if len(checkpoint) > STATE_CHAR_LIMIT:
+            warnings.append(f"STATE.md is {len(checkpoint)} chars; keep it under {STATE_CHAR_LIMIT}")
     if not WORKLOG.exists():
         warnings.append("WORKLOG.md is missing")
     elif not sections:
         warnings.append("WORKLOG.md has no '## ' entries")
+    elif worklog_lines > WORKLOG_LINE_LIMIT:
+        warnings.append(f"WORKLOG.md is {worklog_lines} lines; archive old bodies past {WORKLOG_LINE_LIMIT}")
+    if failed_hooks:
+        warnings.append(f"{failed_hooks} unreadable hook file(s) in hooks/failed/")
+    if MEMORY_DIR.is_dir():
+        for name, cap in MEMORY_CAPS:
+            path = MEMORY_DIR / name
+            if path.exists() and len(read(path)) > cap:
+                warnings.append(f"memory/{name} exceeds {cap:,} char soft cap; consolidate")
 
     if warnings:
         print()
@@ -186,6 +258,8 @@ def check():
         lines = len(checkpoint.splitlines())
         if lines > STATE_LINE_LIMIT:
             errors.append(f"STATE.md is {lines} lines (limit {STATE_LINE_LIMIT})")
+        if len(checkpoint) > STATE_CHAR_LIMIT:
+            errors.append(f"STATE.md is {len(checkpoint)} chars (limit {STATE_CHAR_LIMIT})")
         if "next" not in checkpoint.lower():
             errors.append("STATE.md has no Next action")
 

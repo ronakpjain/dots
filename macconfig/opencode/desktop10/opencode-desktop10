@@ -8,17 +8,31 @@ jq=/opt/homebrew/bin/jq
 
 usage() {
     cat <<'EOF'
-Usage: opencode-desktop10 open|status|pause|resume|review
+Usage: opencode-desktop10 open|status|pause|resume|review|sync|doctor
        opencode-desktop10 dashboard [url|install]
        opencode-desktop10 context scan|status|brief|check
        opencode-desktop10 prompt "Task for the background session"
        opencode-desktop10 hook emit TOPIC [--data JSON] [--queue inbox|outbox]
        opencode-desktop10 hook drain [--queue inbox|outbox] [--json]
        opencode-desktop10 hook list
+       opencode-desktop10 hook prune [--days 7]
        opencode-desktop10 hook watch add NAME URL [--interval 6h] [--run]
        opencode-desktop10 hook watch run [--due] [--no-prompt]
        opencode-desktop10 hook watch list|remove NAME
 EOF
+}
+
+session_busy() {
+    sid=$1
+    active=$("$opencode" api get /api/session/active)
+    printf '%s' "$active" | "$jq" -e --arg id "$sid" '.data[$id] != null' >/dev/null
+}
+
+queue_prompt() {
+    sid=$1
+    text=$2
+    body=$("$jq" -nc --arg text "$text" '{text:$text,delivery:"queue"}')
+    "$opencode" api post "/api/session/$sid/prompt" --data "$body"
 }
 
 case "${1:-}" in
@@ -30,6 +44,35 @@ case "${1:-}" in
             install) exec /opt/homebrew/bin/python3 "$state/dashboard.py" install ;;
             *) usage >&2; exit 2 ;;
         esac
+        ;;
+    sync)
+        exec /opt/homebrew/bin/python3 "$state/dashboard.py" sync-instructions
+        ;;
+    cycle)
+        PATH=/opt/homebrew/bin:/usr/bin:/bin
+        export PATH
+        /opt/homebrew/bin/python3 "$state/hooks.py" messages --no-prompt || true
+        /opt/homebrew/bin/python3 "$state/hooks.py" mail || true
+        /opt/homebrew/bin/python3 "$state/hooks.py" prune --days 7 >/dev/null 2>&1 || true
+        stamp="$state/scan-stamp"
+        now=$(date +%s)
+        last=$(cat "$stamp" 2>/dev/null || echo 0)
+        pending=0
+        for f in "$state"/hooks/inbox/*.json; do
+            if [ -e "$f" ]; then
+                pending=1
+                break
+            fi
+        done
+        if [ $((now - last)) -ge 900 ] || [ "$pending" -eq 1 ]; then
+            sid=$(cat "$state/session-id")
+            if session_busy "$sid"; then
+                echo 'Moby busy; leaving events for the next cycle.'
+                exit 0
+            fi
+            queue_prompt "$sid" 'Scheduled scan. Run `opencode-desktop10 context scan` and follow the scan instructions.'
+            printf '%s\n' "$now" > "$stamp.tmp" && mv -f "$stamp.tmp" "$stamp"
+        fi
         ;;
     open)
         exec "$opencode" "$HOME" --session "$(cat "$state/session-id")"
@@ -70,21 +113,32 @@ case "${1:-}" in
     doctor)
         fail=0
         echo "MCPs:"
-        mcp_out=$("$opencode" mcp list 2>&1) || true
+        mcp_out=$(cd "$HOME" && "$opencode" mcp list 2>&1) || true
         printf '%s\n' "$mcp_out"
         count=$(printf '%s\n' "$mcp_out" | grep -c '✓' || true)
         [ "$count" -ge 6 ] || { echo "expected 6 connected MCPs, found $count" >&2; fail=1; }
         echo "Context:"
         /opt/homebrew/bin/python3 "$state/context.py" check || fail=1
-        echo "Review watcher:"
-        if launchctl print "gui/$(id -u)/com.ronak.opencode-review-sync" >/dev/null 2>&1; then
-            echo "loaded"
+        echo "LaunchAgents:"
+        for job in com.ronak.opencode-desktop10 com.ronak.opencode-dashboard com.ronak.opencode-review-sync; do
+            if launchctl print "gui/$(id -u)/$job" >/dev/null 2>&1; then
+                echo "ok: $job"
+            else
+                echo "not loaded: $job" >&2
+                fail=1
+            fi
+        done
+        echo "Dashboard:"
+        if /usr/bin/curl -fsS --max-time 3 http://127.0.0.1:7810/version >/dev/null 2>&1; then
+            echo "ok: http://127.0.0.1:7810/"
         else
-            echo "not loaded" >&2
+            echo "unreachable: http://127.0.0.1:7810/" >&2
             fail=1
         fi
-        echo "Review files:"
-        for path in "$state/hooks.py" "$state/place-window.py" "$state/context.py" "$state/review.py" "$state/review-nvim.sh" "$state/run-and-close.sh" "$HOME/Documents/opencode-review/INDEX.md"; do
+        echo "Instructions:"
+        /opt/homebrew/bin/python3 "$state/dashboard.py" check-instructions || fail=1
+        echo "Files:"
+        for path in "$state/session-id" "$state/automation-id" "$state/hooks.py" "$state/place-window.py" "$state/context.py" "$state/dashboard.py" "$state/review.py" "$state/review-nvim.sh" "$HOME/Documents/opencode-review/INDEX.md"; do
             if [ -e "$path" ]; then echo "ok: $path"; else echo "missing: $path" >&2; fail=1; fi
         done
         exit "$fail"
@@ -108,20 +162,20 @@ case "${1:-}" in
             exit 2
         fi
         sid=$(cat "$state/session-id")
-        # The registered 2.5.1 shell timer sends a legacy scan prompt. Keep
-        # its schedule and history, but never pile scans behind real work.
+        # Keep backwards compatibility with the legacy 5-minute shell timer prompt
+        # while avoiding scan pileups behind real work.
         case "$text" in
             'Five-minute work scan: consult .local/share/opencode/desktop10/work/PRIORITIES.md and the work log,'*)
-                active=$("$opencode" api get /api/session/active)
-                if printf '%s' "$active" | "$jq" -e --arg id "$sid" '.data[$id] != null' >/dev/null; then
+                if session_busy "$sid"; then
+                    printf '0\n' > "$state/scan-stamp.tmp" && mv -f "$state/scan-stamp.tmp" "$state/scan-stamp"
                     echo 'Moby busy; leaving events for the next cycle.'
                     exit 0
                 fi
+                /opt/homebrew/bin/python3 "$state/hooks.py" prune --days 7 >/dev/null 2>&1 || true
                 text='Scheduled scan. Run `opencode-desktop10 context scan` and follow the scan instructions.'
                 ;;
         esac
-        body=$("$jq" -nc --arg text "$text" '{text:$text,delivery:"queue"}')
-        exec "$opencode" api post "/api/session/$sid/prompt" --data "$body"
+        queue_prompt "$sid" "$text"
         ;;
     -h|--help)
         usage
