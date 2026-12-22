@@ -1,6 +1,5 @@
 import json
 import os
-import platform
 import pwd
 import socket
 import struct
@@ -39,17 +38,8 @@ def move_with_scripting_addition(window_id, space_id):
 
 
 def send_to_space(target):
-    # macOS 27.3 rejects the bridged move, but yabai v7.1.25 still returns success.
+    # macOS 27.3+ rejects the bridged move, but yabai v7.1.25 still returns success.
     # https://github.com/asmvik/yabai/issues/2853
-    if (
-        platform.mac_ver()[0].split(".")[:2] != ["27", "3"]
-        or subprocess.check_output(("yabai", "--version"), text=True).strip()
-        != "yabai-v7.1.25"
-    ):
-        yabai("window", "--space", target)
-        yabai("space", "--focus", target)
-        return
-
     window = json.loads(yabai("query", "--windows", "--window"))
     space = json.loads(yabai("query", "--spaces", "--space", target))
     if space["has-focus"] and window["space"] == space["index"]:
@@ -58,7 +48,7 @@ def send_to_space(target):
     window_id = str(window["id"])
     # Let yabai validate the move and update its tiling state before the fallback.
     yabai("window", window_id, "--space", target)
-    # On the affected version, don't wait for the rejected move to finish.
+    # On affected versions, don't wait for the rejected move to finish.
     if window_space(window_id) != space["index"]:
         move_with_scripting_addition(window_id, space["id"])
         if not window_reached_space(window_id, space["index"]):
